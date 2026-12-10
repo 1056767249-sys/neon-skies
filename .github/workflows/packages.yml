@@ -7,6 +7,9 @@ name: Packages
 # The Gizlet OS package links Gizlet runtime 1's raylib, which is built here
 # from gizlet/os at the pinned revision; a desktop raylib would not drive the
 # handheld's display.
+#
+# No macOS job: no macOS runner would take it, so this listing ships the
+# handheld and Windows packages only, as gizlet.toml and the README say.
 
 on:
   pull_request:
@@ -99,29 +102,9 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  macos:
-    name: Package (macOS)
-    runs-on: macos-26
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - run: ./scripts/dev.sh test
-      - run: ./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gizlet-packages-macos
-          path: dist/*.gzl
-          if-no-files-found: error
-          overwrite: true
-
   packages:
     name: Collect packages
-    needs: [gizlet-os, windows, macos]
+    needs: [gizlet-os, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

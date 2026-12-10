@@ -32,12 +32,17 @@ a tense arcade run on a handheld or on a desktop.
 | --- | --- | --- |
 | Gizlet OS handhelds (R36S, R36MAX2) | `aarch64-unknown-linux-gnu`, `lite` | CI on `ubuntu-24.04-arm`, against Gizlet runtime 1's raylib |
 | Windows x64 | `x86_64-pc-windows-msvc`, `full` | CI on `windows-2025` |
-| macOS, Apple silicon and Intel | `aarch64-apple-darwin`, `x86_64-apple-darwin`, `full` | CI on `macos-26` |
 
-No web package yet. The game loop is a plain `while` loop, and emscripten needs
-`emscripten_set_main_loop` instead, plus a page and a storage-backed save, so
-the browser build is the next version's work rather than this one's. The
-project check warns about it; that is expected.
+macOS is left out of this version, for both Apple silicon and Intel: the code
+targets both, but no macOS runner would take the job, so there was no way to
+build or check the packages here. They come back when a Mac build host is
+available; the two `*-apple-darwin` entries only have to be added back to
+`gizlet.toml` and to `.github/workflows/packages.yml`.
+
+There is no web package yet either. The game loop is a plain `while` loop and
+emscripten needs `emscripten_set_main_loop` instead, plus a page and a
+storage-backed save, so the browser build is the next version's work. The
+project check warns about both; that is expected.
 
 ## Controls
 
