@@ -1,6 +1,6 @@
 id = "io.gizlet.neon-skies"
 name = "Neon Skies"
-version = "0.1.2"
+version = "0.1.3"
 hosted = "gizlet.io/neon-almanac/neon-skies"
 kind = "app"
 category = "game"
