@@ -138,15 +138,45 @@ pub fn ship(ship: &Ship, x: f32, y: f32, scale: f32, thrust: f32, hurt: f32) {
                 gfx::tri((-2.5, 11.0), (2.5, 11.0), (0.0, 11.0 + f * 0.6), fade(rgb(0xFFFFFF), 0.9));
             });
         }
-        // The hull, as a pointed dart with swept wings.
-        let hull = [(0.0, -14.0), (6.0, 2.0), (11.0, 10.0), (4.0, 8.0), (0.0, 12.0), (-4.0, 8.0), (-11.0, 10.0), (-6.0, 2.0)];
-        gfx::poly_fill(&hull, body);
-        gfx::poly_line(&hull, 1.6, edge);
-        // Cockpit.
-        gfx::poly_fill(&[(0.0, -8.0), (2.6, -1.0), (0.0, 3.0), (-2.6, -1.0)], fade(rgb(0xFFFFFF), 0.85));
+        // Each fighter flies a different frame, so a squadron reads at a
+        // glance and the hangar's carousel is not ten colours of one shape.
+        let (hull, cockpit): (&[(f32, f32)], &[(f32, f32)]) = match ship.id {
+            "fan" | "wasp" => (
+                &[(0.0, -13.0), (9.0, 4.0), (15.0, 10.0), (4.0, 6.0), (0.0, 10.0), (-4.0, 6.0), (-15.0, 10.0), (-9.0, 4.0)],
+                &[(0.0, -8.0), (3.0, -1.0), (0.0, 4.0), (-3.0, -1.0)],
+            ),
+            "anvil" | "shard" => (
+                &[(-8.0, -10.0), (8.0, -10.0), (10.0, 2.0), (7.0, 11.0), (-7.0, 11.0), (-10.0, 2.0)],
+                &[(-4.0, -6.0), (4.0, -6.0), (5.0, 3.0), (-5.0, 3.0)],
+            ),
+            "lance" | "ember" => (
+                &[(0.0, -18.0), (3.5, -2.0), (9.0, 3.0), (4.0, 9.0), (0.0, 13.0), (-4.0, 9.0), (-9.0, 3.0), (-3.5, -2.0)],
+                &[(0.0, -9.0), (2.2, -1.0), (0.0, 4.0), (-2.2, -1.0)],
+            ),
+            "halo" | "aurora" => (
+                &[(0.0, -12.0), (9.0, -4.0), (8.0, 6.0), (0.0, 11.0), (-8.0, 6.0), (-9.0, -4.0)],
+                &[(0.0, -6.0), (3.4, 0.0), (0.0, 6.0), (-3.4, 0.0)],
+            ),
+            _ => (
+                &[(0.0, -14.0), (6.0, 2.0), (11.0, 10.0), (4.0, 8.0), (0.0, 12.0), (-4.0, 8.0), (-11.0, 10.0), (-6.0, 2.0)],
+                &[(0.0, -8.0), (2.6, -1.0), (0.0, 3.0), (-2.6, -1.0)],
+            ),
+        };
+        gfx::poly_fill(hull, body);
+        gfx::poly_line(hull, 1.6, edge);
+        // The heavy frames carry their engines on the wings, not the tail.
+        if matches!(ship.id, "anvil" | "shard") {
+            for dx in [-7.0, 7.0] {
+                gfx::rect(dx - 1.6, 6.0, 3.2, 8.0, fade(edge, 0.9));
+            }
+        }
+        if matches!(ship.id, "halo" | "aurora") {
+            gfx::ring(0.0, 0.0, 9.0, 10.0, 0.0, 360.0, fade(edge, 0.55));
+        }
+        gfx::poly_fill(cockpit, fade(rgb(0xFFFFFF), 0.85));
         // Wing lights.
-        gfx::circle(-11.0, 10.0, 1.4, edge);
-        gfx::circle(11.0, 10.0, 1.4, edge);
+        gfx::circle(hull[2].0, hull[2].1, 1.4, edge);
+        gfx::circle(hull[hull.len() - 3].0, hull[hull.len() - 3].1, 1.4, edge);
     });
     // A glow under the hull, so the fighter reads against any background.
     gfx::light(x, y, 26.0 * scale, fade(c, 0.22));
@@ -256,30 +286,94 @@ pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool)
     }
 }
 
-/// The boss: a large core with rotating arms.
-pub fn boss(x: f32, y: f32, radius: f32, spin: f32, flash: f32, phase: u32, accent: u32, time: f32) {
+/// The boss: a large core with rotating arms. Each sector fields a different
+/// body, so the fourth boss is not the first one in another colour.
+pub fn boss(x: f32, y: f32, radius: f32, spin: f32, flash: f32, phase: u32, accent: u32, time: f32, shape: u32) {
     let c = mix(rgb(accent), rgb(0xFFFFFF), flash);
     let body = mix(rgb(0x16082A), rgb(accent), 0.3);
     gfx::light(x, y, radius * 3.0, fade(c, 0.20 + 0.05 * (time * 3.0).sin()));
-    let arms = 6 + phase * 2;
-    gfx::transformed(x, y, spin.to_degrees() * 40.0, 1.0, 1.0, || {
-        for i in 0..arms {
-            let a = i as f32 / arms as f32 * std::f32::consts::TAU;
-            let (ax, ay) = (a.cos() * radius * 1.5, a.sin() * radius * 1.5);
-            gfx::line(0.0, 0.0, ax, ay, 3.0, fade(c, 0.8));
-            gfx::circle(ax, ay, 4.5, c);
+    match shape {
+        // The warden: a spiked core on radial arms.
+        1 => {
+            let arms = 6 + phase * 2;
+            gfx::transformed(x, y, spin.to_degrees() * 40.0, 1.0, 1.0, || {
+                for i in 0..arms {
+                    let a = i as f32 / arms as f32 * std::f32::consts::TAU;
+                    let (ax, ay) = (a.cos() * radius * 1.5, a.sin() * radius * 1.5);
+                    gfx::line(0.0, 0.0, ax, ay, 3.0, fade(c, 0.8));
+                    gfx::circle(ax, ay, 4.5, c);
+                }
+            });
+            polygon(x, y, 8, radius, spin, body, c, 2.4);
         }
-    });
-    let n = 8;
-    let mut pts = Vec::with_capacity(n);
+        // The twin: two lobes joined by a bar, firing from either side.
+        2 => {
+            let lobe = radius * 0.62;
+            let dx = radius * 0.82;
+            gfx::rect(x - dx, y - lobe * 0.35, dx * 2.0, lobe * 0.7, body);
+            gfx::rect(x - dx, y - lobe * 0.35, dx * 2.0, 2.0, fade(c, 0.8));
+            for side in [-1.0, 1.0] {
+                let cx = x + side * dx;
+                gfx::circle(cx, y, lobe, body);
+                gfx::ring(cx, y, lobe, lobe + 2.4, 0.0, 360.0, c);
+                gfx::ring(cx, y, lobe * 0.4, lobe * 0.55, 0.0, 360.0, fade(c, 0.9));
+                let a = spin * 2.0 + side;
+                gfx::circle(cx + a.cos() * lobe * 1.2, y + a.sin() * lobe * 1.2, 5.0, c);
+            }
+            gfx::circle(x, y, radius * 0.22, fade(rgb(0xFFFFFF), 0.9));
+        }
+        // The ring: a hollow wheel with pods running around it.
+        3 => {
+            gfx::ring(x, y, radius * 0.78, radius * 1.02, 0.0, 360.0, c);
+            gfx::ring(x, y, radius * 0.4, radius * 0.5, 0.0, 360.0, fade(c, 0.8));
+            let pods = 5 + phase;
+            for i in 0..pods {
+                let a = spin * 1.4 + i as f32 / pods as f32 * std::f32::consts::TAU;
+                gfx::circle(x + a.cos() * radius * 0.9, y + a.sin() * radius * 0.9, 6.0, c);
+            }
+            gfx::circle(x, y, radius * 0.18, fade(rgb(0xFFFFFF), 0.9));
+        }
+        // The spider: a hex body on eight legs.
+        4 => {
+            polygon(x, y, 6, radius * 0.72, spin, body, c, 2.4);
+            let legs = 8;
+            for i in 0..legs {
+                let a = spin * 0.6 + i as f32 / legs as f32 * std::f32::consts::TAU;
+                let knee = (a.cos() * radius * 0.9, a.sin() * radius * 0.9);
+                let tip = (a.cos() * radius * 1.5, a.sin() * radius * 1.5);
+                gfx::line(x, y, x + knee.0, y + knee.1, 3.0, fade(c, 0.85));
+                gfx::line(x + knee.0, y + knee.1, x + tip.0, y + tip.1, 2.0, fade(c, 0.7));
+                gfx::circle(x + tip.0, y + tip.1, 3.4, c);
+            }
+            gfx::ring(x, y, radius * 0.24, radius * 0.34, 0.0, 360.0, fade(c, 0.9));
+        }
+        // The final core: nested shells, counter-rotating.
+        _ => {
+            polygon(x, y, 6, radius, spin, body, c, 2.6);
+            gfx::transformed(x, y, -spin.to_degrees() * 60.0, 1.0, 1.0, || {
+                let r = radius * 0.62;
+                let pts = [(-r, -r), (r, -r), (r, r), (-r, r)];
+                gfx::poly_line(&pts, 2.2, fade(c, 0.85));
+            });
+            for i in 0..6 {
+                let a = spin * 2.0 + i as f32 / 6.0 * std::f32::consts::TAU;
+                gfx::line(x, y, x + a.cos() * radius * 1.45, y + a.sin() * radius * 1.45, 2.0, fade(c, 0.55));
+            }
+            gfx::ring(x, y, radius * 0.2, radius * 0.3, 0.0, 360.0, c);
+            gfx::circle(x, y, radius * 0.12, fade(rgb(0xFFFFFF), 0.95));
+        }
+    }
+}
+
+/// A regular polygon of `n` sides, filled and outlined.
+fn polygon(x: f32, y: f32, n: u32, radius: f32, spin: f32, body: Color, edge: Color, thick: f32) {
+    let mut pts = Vec::with_capacity(n as usize);
     for i in 0..n {
         let a = i as f32 / n as f32 * std::f32::consts::TAU + spin;
         pts.push((x + a.cos() * radius, y + a.sin() * radius));
     }
     gfx::poly_fill(&pts, body);
-    gfx::poly_line(&pts, 2.4, c);
-    gfx::ring(x, y, radius * 0.35, radius * 0.5, 0.0, 360.0, c);
-    gfx::circle(x, y, radius * 0.2, fade(rgb(0xFFFFFF), 0.9));
+    gfx::poly_line(&pts, thick, edge);
 }
 
 // ---- Bullets -----------------------------------------------------------
@@ -338,6 +432,8 @@ pub fn bullet(kind: crate::game::BulletKind, x: f32, y: f32, radius: f32, age: f
         B::Heavy => (rgb(0xFFB08A), rgb(ORANGE)),
         B::Ring => (rgb(0xB8A8FF), rgb(VIOLET)),
         B::Curve => (rgb(0x8CFFE0), rgb(GREEN)),
+        B::Diamond => (rgb(0xFFD9A0), rgb(YELLOW)),
+        B::Star => (rgb(0xC8B6FF), rgb(VIOLET)),
     };
     let pulse = 0.85 + 0.15 * (age * 14.0).sin();
     gfx::light(x, y, radius * 2.6, fade(edge, 0.35 * pulse));
@@ -354,6 +450,27 @@ pub fn bullet(kind: crate::game::BulletKind, x: f32, y: f32, radius: f32, age: f
         B::Ring => {
             gfx::ring(x, y, radius * 0.55, radius * 1.05, 0.0, 360.0, edge);
             gfx::circle(x, y, radius * 0.35, core);
+        }
+        B::Diamond => {
+            let r = radius * 1.15;
+            let a = age * 3.0;
+            gfx::transformed(x, y, a.to_degrees(), 1.0, 1.0, || {
+                let pts = [(0.0, -r), (r * 0.8, 0.0), (0.0, r), (-r * 0.8, 0.0)];
+                gfx::poly_fill(&pts, edge);
+                let inner = [(0.0, -r * 0.5), (r * 0.38, 0.0), (0.0, r * 0.5), (-r * 0.38, 0.0)];
+                gfx::poly_fill(&inner, core);
+            });
+        }
+        B::Star => {
+            let r = radius * 1.25;
+            let mut pts = [(0.0f32, 0.0f32); 8];
+            for (i, p) in pts.iter_mut().enumerate() {
+                let a = age * 2.0 + i as f32 / 8.0 * std::f32::consts::TAU;
+                let d = if i % 2 == 0 { r } else { r * 0.42 };
+                *p = (x + a.cos() * d, y + a.sin() * d);
+            }
+            gfx::poly_fill(&pts, edge);
+            gfx::circle(x, y, radius * 0.3, core);
         }
         _ => {
             gfx::circle(x, y, radius, edge);

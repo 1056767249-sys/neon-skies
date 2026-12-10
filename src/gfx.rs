@@ -732,16 +732,24 @@ pub fn text_wrapped(s: &str, x: f32, y: f32, w: f32, size: f32, line_h: f32, col
         Align::Center => x + w / 2.0,
         Align::Right => x + w,
     };
-    let known = LAYOUTS.with(|cache| {
-        let cache = cache.borrow();
-        let hit = cache.iter().rev().find(|e| e.0 == s && (e.1 - w).abs() < 0.5 && (e.2 - size).abs() < 0.01);
-        hit.map(|e| {
-            for (i, l) in e.3.iter().enumerate() {
-                text(l, ax, y + i as f32 * line_h, size, color, align);
-            }
-            e.3.len()
+    // A string whose glyphs the atlas is still missing measures short, so its
+    // line breaks would be wrong -- and would stay wrong once cached. Lay it
+    // out again next frame, when the atlas has it all.
+    let whole = FONTS.with(|f| f.borrow_mut().get(size, s).2);
+    let known = if whole {
+        LAYOUTS.with(|cache| {
+            let cache = cache.borrow();
+            let hit = cache.iter().rev().find(|e| e.0 == s && (e.1 - w).abs() < 0.5 && (e.2 - size).abs() < 0.01);
+            hit.map(|e| {
+                for (i, l) in e.3.iter().enumerate() {
+                    text(l, ax, y + i as f32 * line_h, size, color, align);
+                }
+                e.3.len()
+            })
         })
-    });
+    } else {
+        None
+    };
     if let Some(n) = known {
         return n as f32 * line_h;
     }
@@ -750,30 +758,44 @@ pub fn text_wrapped(s: &str, x: f32, y: f32, w: f32, size: f32, line_h: f32, col
         text(l, ax, y + i as f32 * line_h, size, color, align);
     }
     let n = lines.len() as f32 * line_h;
-    LAYOUTS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 48 {
-            cache.remove(0);
-        }
-        cache.push((s.to_string(), w, size, lines));
-    });
+    if whole {
+        LAYOUTS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 48 {
+                cache.remove(0);
+            }
+            cache.push((s.to_string(), w, size, lines));
+        });
+    }
     n
 }
 
 fn wrap_lines(s: &str, w: f32, size: f32) -> Vec<String> {
+    // The advance of a glyph, as if it filled its box: a CJK ideograph is a
+    // square, a Latin letter about half. Estimating it here keeps a line
+    // break independent of what the font atlas happens to hold this frame.
+    fn advance(c: char, size: f32) -> f32 {
+        match c as u32 {
+            0x2E80.. => size,
+            _ if c == ' ' => size * 0.3,
+            _ => size * 0.58,
+        }
+    }
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
-    let cjk = s.chars().any(|c| c as u32 >= 0x2E80);
-    let pieces: Vec<String> =
-        if cjk { s.chars().map(String::from).collect() } else { s.split(' ').map(|p| format!("{p} ")).collect() };
-    for p in pieces {
-        let trial = format!("{cur}{p}");
-        if !cur.is_empty() && measure(trial.trim_end(), size) > w {
+    let mut used = 0.0f32;
+    for c in s.chars() {
+        let a = advance(c, size);
+        if used + a > w && !cur.trim().is_empty() {
             lines.push(cur.trim_end().to_string());
-            cur = p.trim_start().to_string();
-        } else {
-            cur = trial;
+            cur = String::new();
+            used = 0.0;
+            if c == ' ' {
+                continue;
+            }
         }
+        cur.push(c);
+        used += a;
     }
     if !cur.trim().is_empty() {
         lines.push(cur.trim_end().to_string());

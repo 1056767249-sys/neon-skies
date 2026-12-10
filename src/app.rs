@@ -243,9 +243,9 @@ impl App {
         }
         items.push(TitleItem::Start);
         items.push(TitleItem::Hangar);
-        if self.save.core_broken {
-            items.push(TitleItem::Endless);
-        }
+        // Always open. Endless used to appear only after the core was broken,
+        // which meant a player who never finished the campaign never saw it.
+        items.push(TitleItem::Endless);
         items.push(TitleItem::Settings);
         items
     }

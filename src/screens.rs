@@ -5,6 +5,11 @@
 //! Everything is laid out in logical units: 480 tall, and as wide as the
 //! window's shape allows. The battle's HUD sits in the margins beside the
 //! playfield when there is room, and folds onto the field when there is not.
+//!
+//! The type is deliberately large: on a 640x480 or a 1024x600 handheld the
+//! canvas is the same height, so a bigger design is the only way the words
+//! stay readable. Seven options, a title and a footer still have to fit on
+//! one screen, which is why the rows grow less than the text does.
 
 use crate::app::{App, Outcome, Screen, SettingsItem};
 use crate::art;
@@ -22,6 +27,21 @@ const UNLOCKED: Text = Text::new("解锁战机", "Fighters unlocked");
 const KILLS: Text = Text::new("击坠", "Kills");
 const NONE: Text = Text::new("空", "Empty");
 const REACHED: Text = Text::new("抵达", "Reached");
+const TALENT_HINT: Text = Text::new("永久生效，换战机也保留", "Permanent: kept across fighters");
+
+/// A screen title.
+const H1: f32 = 44.0;
+/// The name of a card or a row of emphasis.
+const H2: f32 = 36.0;
+/// Ordinary text, and the size the interface was enlarged to.
+const BODY: f32 = 34.0;
+/// Descriptions and secondary values.
+const SMALL: f32 = 28.0;
+/// Footnotes, hints and the version.
+const TINY: f32 = 22.0;
+/// One option's height. Seven of them plus a title and a footer are the most
+/// that fit on the 480-line canvas.
+const ROW: f32 = 46.0;
 
 fn tr(app: &App, t: Text) -> &'static str {
     t.get(app.lang)
@@ -29,7 +49,7 @@ fn tr(app: &App, t: Text) -> &'static str {
 
 /// The width of the menus' column, and where it starts.
 fn box_w(view: &View) -> f32 {
-    (view.w - 24.0).min(560.0)
+    (view.w - 20.0).min(700.0)
 }
 
 fn box_x(view: &View) -> f32 {
@@ -75,16 +95,24 @@ pub fn draw(app: &App, view: &View, c: &Controls) {
 fn note(app: &App, view: &View) {
     let Some((msg, left)) = &app.note else { return };
     let a = (*left / 0.4).clamp(0.0, 1.0);
-    let w = gfx::measure(msg, 13.0) + 26.0;
+    let w = gfx::measure(msg, SMALL) + 44.0;
     let x = view.w / 2.0 - w / 2.0;
-    art::panel(x, 6.0, w, 24.0, art::YELLOW, a);
-    gfx::text(msg, view.w / 2.0, 11.0, 13.0, fade(rgb(art::TEXT), a), Align::Center);
+    art::panel(x, 6.0, w, 44.0, art::YELLOW, a);
+    gfx::text(msg, view.w / 2.0, 15.0, SMALL, fade(rgb(art::TEXT), a), Align::Center);
 }
 
 /// The line at the bottom that says what the buttons do.
 fn hint(app: &App, view: &View, c: &Controls) {
     if app.screen == Screen::Cutscene {
         return;
+    }
+    // The hangar has no room for nine descriptions; the one under the focus
+    // takes the hint's place instead.
+    if app.screen == Screen::Hangar && app.cursor > 0 {
+        if let Some(t) = data::TALENTS.get(app.cursor - 1) {
+            gfx::text(t.desc.get(app.lang), view.w / 2.0, view.h - 32.0, SMALL, rgb(art::TEXT), Align::Center);
+            return;
+        }
     }
     let line = if app.screen == Screen::Battle && !app.paused {
         tr(app, text::HINT_MOVE).to_string()
@@ -99,7 +127,7 @@ fn hint(app: &App, view: &View, c: &Controls) {
     } else {
         tr(app, text::HINT_MENU).to_string()
     };
-    gfx::text(&line, view.w / 2.0, view.h - 20.0, 12.0, fade(rgb(art::DIM), 0.9), Align::Center);
+    gfx::text(&line, view.w / 2.0, view.h - 32.0, TINY, fade(rgb(art::DIM), 0.9), Align::Center);
 }
 
 // ---- Cutscene ----------------------------------------------------------
@@ -150,7 +178,7 @@ fn cutscene(app: &App, view: &View) {
     skyline(view, app.time);
 
     // The fighter climbs through the frame as the lines come up.
-    let y = view.h * 0.80 - (app.cut * 9.0).min(130.0);
+    let y = view.h * 0.82 - (app.cut * 9.0).min(120.0);
     let tint = app.save.flying().color;
     gfx::additive(|| {
         // Air rushing past: the fighter is climbing, not hovering.
@@ -172,47 +200,50 @@ fn cutscene(app: &App, view: &View) {
         }
         gfx::glow(cx, y + 30.0, 120.0, fade(rgb(tint), 0.16));
     });
-    art::ship_portrait(app.save.flying(), cx, y, 2.4, app.time);
+    art::ship_portrait(app.save.flying(), cx, y, 2.8, app.time);
     let lines = [text::CUT_1, text::CUT_2, text::CUT_3];
     for (i, line) in lines.iter().enumerate() {
         let start = i as f32 * 4.2;
         let a = ((app.cut - start) / 0.8).clamp(0.0, 1.0) * ((start + 4.2 - app.cut) / 0.6).clamp(0.0, 1.0);
         if a > 0.0 {
+            let w = (view.w - 80.0).min(560.0);
             gfx::text_wrapped(
                 line.get(app.lang),
-                cx - 210.0,
-                86.0,
-                420.0,
-                19.0,
-                29.0,
+                cx - w / 2.0,
+                56.0,
+                w,
+                BODY,
+                44.0,
                 fade(rgb(art::TEXT), a),
                 Align::Center,
             );
         }
     }
-    gfx::text(tr(app, text::SKIP), view.w - 16.0, view.h - 26.0, 12.0, fade(rgb(art::DIM), 0.85), Align::Right);
+    gfx::text(tr(app, text::SKIP), view.w - 16.0, view.h - 30.0, TINY, fade(rgb(art::DIM), 0.85), Align::Right);
 }
 
 // ---- Title -------------------------------------------------------------
 
 fn title(app: &App, view: &View) {
     let cx = view.w / 2.0;
-    art::logo(cx, 62.0, 50.0, app.time, tr(app, text::TITLE_SUB));
+    art::logo(cx, 34.0, 46.0, app.time, tr(app, text::TITLE_SUB));
     let items = app.title_items();
-    let (bw, bh, gap) = (250.0, 34.0, 8.0);
-    let top = 196.0;
+    let n = items.len() as f32;
+    let (bw, bh, gap) = ((view.w - 60.0).min(480.0), ROW, 8.0);
+    let total = n * bh + (n - 1.0).max(0.0) * gap;
+    let top = 128.0_f32.max((view.h - total) / 2.0 + 22.0);
     for (i, item) in items.iter().enumerate() {
         let y = top + i as f32 * (bh + gap);
-        art::button(cx - bw / 2.0, y, bw, bh, item.label(app.lang), app.cursor == i, item.accent(), 16.0);
+        art::button(cx - bw / 2.0, y, bw, bh, item.label(app.lang), app.cursor == i, item.accent(), BODY);
     }
-    let y = view.h - 58.0;
+    let y = (top + total + 18.0).min(view.h - 46.0);
     let shards = format!("{}  {}", tr(app, text::SHARDS), app.save.shards);
-    gfx::text(&shards, cx - 14.0, y, 13.0, rgb(art::CYAN), Align::Right);
+    gfx::text(&shards, cx - 10.0, y, SMALL, rgb(art::CYAN), Align::Right);
     let best = format!("{}  {}", tr(app, text::BEST), app.save.best_score);
-    gfx::text(&best, cx + 14.0, y, 13.0, rgb(art::YELLOW), Align::Left);
+    gfx::text(&best, cx + 10.0, y, SMALL, rgb(art::YELLOW), Align::Left);
     // Which build this is, in the corner: the one thing a player can read
     // back when a fix seems not to have arrived.
-    gfx::text(&format!("v{}", version()), view.w - 8.0, view.h - 16.0, 10.0, rgb(art::DIM), Align::Right);
+    gfx::text(&format!("v{}", version()), view.w - 8.0, view.h - 18.0, TINY, rgb(art::DIM), Align::Right);
 }
 
 /// The version the package was built as.
@@ -224,24 +255,24 @@ fn version() -> &'static str {
 
 fn hangar(app: &App, view: &View) {
     let (bx, bw) = (box_x(view), box_w(view));
-    gfx::text(tr(app, text::HANGAR), bx, 14.0, 22.0, rgb(art::TEXT), Align::Left);
+    gfx::text(tr(app, text::HANGAR), bx, 2.0, H1, rgb(art::TEXT), Align::Left);
     let shards = format!("{}  {}", tr(app, text::SHARDS), app.save.shards);
-    gfx::text(&shards, bx + bw, 18.0, 15.0, rgb(art::CYAN), Align::Right);
+    gfx::text(&shards, bx + bw, 12.0, BODY, rgb(art::CYAN), Align::Right);
 
     // The fighter on show.
     let ship = &data::SHIPS[app.hangar_ship.min(data::SHIPS.len() - 1)];
     let on_ship = app.cursor == 0;
-    art::panel(bx, 44.0, bw, 170.0, if on_ship { art::CYAN } else { art::EDGE }, 1.0);
-    art::ship_portrait(ship, bx + 72.0, 124.0, 2.5, app.time);
+    art::panel(bx, 50.0, bw, 170.0, if on_ship { art::CYAN } else { art::EDGE }, 1.0);
+    art::ship_portrait(ship, bx + 82.0, 128.0, 2.4, app.time);
     // A dot for each fighter, so the carousel's position reads at a glance.
     for i in 0..data::SHIPS.len() {
-        let x = bx + 72.0 - (data::SHIPS.len() as f32 - 1.0) * 4.5 + i as f32 * 9.0;
+        let x = bx + 82.0 - (data::SHIPS.len() as f32 - 1.0) * 5.5 + i as f32 * 11.0;
         let c = if i == app.hangar_ship { rgb(ship.color) } else { fade(rgb(art::EDGE), 0.9) };
-        gfx::circle(x, 196.0, if i == app.hangar_ship { 3.0 } else { 2.0 }, c);
+        gfx::circle(x, 206.0, if i == app.hangar_ship { 3.6 } else { 2.4 }, c);
     }
-    let tx = bx + 148.0;
-    let tw = bw - 148.0 - 14.0;
-    gfx::text(ship.name.get(app.lang), tx, 54.0, 22.0, rgb(ship.color), Align::Left);
+    let tx = bx + 164.0;
+    let tw = bw - 164.0 - 16.0;
+    gfx::text(ship.name.get(app.lang), tx, 56.0, H2, rgb(ship.color), Align::Left);
     let status = if app.save.ship == ship.id {
         FLYING
     } else if app.save.owns(ship.id) {
@@ -253,54 +284,58 @@ fn hangar(app: &App, view: &View) {
     };
     if !status.zh.is_empty() {
         let color = if app.save.ship == ship.id { art::GREEN } else { art::DIM };
-        gfx::text(status.get(app.lang), bx + bw - 14.0, 58.0, 12.0, rgb(color), Align::Right);
+        gfx::text(status.get(app.lang), bx + bw - 16.0, 64.0, SMALL, rgb(color), Align::Right);
     } else {
         let price = format!("{}  {}", tr(app, text::COST), ship.price);
         let color = if app.save.shards >= ship.price { art::CYAN } else { art::RED };
-        gfx::text(&price, bx + bw - 14.0, 58.0, 13.0, rgb(color), Align::Right);
+        gfx::text(&price, bx + bw - 16.0, 64.0, SMALL, rgb(color), Align::Right);
     }
-    gfx::text_wrapped(ship.blurb.get(app.lang), tx, 84.0, tw, 12.0, 16.0, rgb(art::DIM), Align::Left);
+    gfx::text_wrapped(ship.blurb.get(app.lang), tx, 98.0, tw, SMALL, 30.0, rgb(art::DIM), Align::Left);
     let stats = [
         (text::STAT_SPEED, ship.speed / 230.0, art::CYAN),
         (text::STAT_ARMOR, (ship.hull as f32 + ship.shield as f32) / 8.0, art::GREEN),
         (text::STAT_POWER, ship.power / 1.5, art::ORANGE),
         (text::STAT_BOMBS, ship.bombs as f32 / 4.0, art::YELLOW),
     ];
-    let bar_w = (tw - 62.0).max(40.0);
+    let bar_w = (tw / 2.0 - 92.0).max(36.0);
     for (i, (label, t, color)) in stats.iter().enumerate() {
-        let y = 122.0 + i as f32 * 15.0;
-        gfx::text(label.get(app.lang), tx, y, 11.0, rgb(art::DIM), Align::Left);
-        art::bar(tx + 58.0, y + 3.0, bar_w, 7.0, *t, *color, art::INK);
+        let col = (i % 2) as f32;
+        let x = tx + col * (tw / 2.0);
+        let y = 152.0 + (i / 2) as f32 * 24.0;
+        gfx::text(label.get(app.lang), x, y, TINY, rgb(art::DIM), Align::Left);
+        art::bar(x + 78.0, y + 7.0, bar_w, 7.0, *t, *color, art::INK);
     }
     let ability = format!("{}  {}", tr(app, text::ABILITY), ship.trait_.name().get(app.lang));
-    gfx::text(&ability, tx, 190.0, 12.0, rgb(art::MAGENTA), Align::Left);
+    gfx::text(&ability, tx, 190.0, SMALL, rgb(art::MAGENTA), Align::Left);
 
-    // The talents.
-    let ty = 222.0;
-    art::panel(bx, ty, bw, 196.0, if !on_ship { art::MAGENTA } else { art::EDGE }, 1.0);
-    gfx::text(tr(app, text::TALENTS), bx + 12.0, ty + 8.0, 14.0, rgb(art::MAGENTA), Align::Left);
-    let show_desc = bw >= 470.0;
+    // The permanent talents, in two columns so all nine fit at this size.
+    let ty = 226.0;
+    art::panel(bx, ty, bw, 220.0, if !on_ship { art::MAGENTA } else { art::EDGE }, 1.0);
+    gfx::text(tr(app, text::TALENTS), bx + 14.0, ty + 2.0, H2, rgb(art::MAGENTA), Align::Left);
+    let hint = if app.lang == Lang::Zh { TALENT_HINT.zh } else { TALENT_HINT.en };
+    gfx::text(hint, bx + bw - 14.0, ty + 14.0, TINY, fade(rgb(art::DIM), 0.9), Align::Right);
+    let col_w = (bw - 20.0) / 2.0;
     for (i, talent) in data::TALENTS.iter().enumerate() {
-        let y = ty + 32.0 + i as f32 * 18.0;
+        let col = (i % 2) as f32;
+        let row = (i / 2) as f32;
+        let x = bx + 10.0 + col * col_w;
+        let y = ty + 46.0 + row * 33.0;
         let level = app.save.talent_level(talent.id);
         let sel = app.cursor == i + 1;
         if sel {
-            gfx::rrect(bx + 6.0, y - 2.0, bw - 12.0, 17.0, 4.0, fade(rgb(art::MAGENTA), 0.2));
+            gfx::rrect(x, y - 4.0, col_w - 8.0, 31.0, 6.0, fade(rgb(art::MAGENTA), 0.22));
         }
-        let col = if sel { rgb(0xFFFFFF) } else { rgb(art::TEXT) };
-        gfx::text(talent.name.get(app.lang), bx + 14.0, y, 12.0, col, Align::Left);
-        if show_desc {
-            gfx::text(talent.desc.get(app.lang), bx + 132.0, y, 11.0, fade(rgb(art::DIM), 0.9), Align::Left);
-        }
-        let pips_w = talent.max as f32 * 8.0;
-        art::pips(bx + bw - 96.0 - pips_w, y + 3.0, level as i32, talent.max as i32, art::MAGENTA, 6.0, 2.0);
+        gfx::text(talent.name.get(app.lang), x + 8.0, y, SMALL, rgb(if sel { 0xFFFFFF } else { art::TEXT }), Align::Left);
+        let price_w = 62.0;
+        let pw = talent.max as f32 * 8.0 + (talent.max as f32 - 1.0) * 2.0;
+        art::pips(x + col_w - 24.0 - price_w - pw, y + 9.0, level as i32, talent.max as i32, art::MAGENTA, 8.0, 2.0);
         match data::talent_cost(talent, level) {
             Some(cost) => {
                 let color = if cost <= app.save.shards { art::CYAN } else { art::RED };
-                gfx::text(&cost.to_string(), bx + bw - 14.0, y, 12.0, rgb(color), Align::Right);
+                gfx::text(&cost.to_string(), x + col_w - 16.0, y, SMALL, rgb(color), Align::Right);
             }
             None => {
-                gfx::text(tr(app, text::MAXED), bx + bw - 14.0, y, 11.0, rgb(art::GREEN), Align::Right);
+                gfx::text(tr(app, text::MAXED), x + col_w - 16.0, y, TINY, rgb(art::GREEN), Align::Right);
             }
         }
     }
@@ -312,7 +347,7 @@ fn hangar(app: &App, view: &View) {
 fn node(app: &App, x: f32, y: f32, stage: u32, boss: bool, accent: u32) {
     let cleared = stage <= app.save.cleared;
     let current = stage == app.next_stage();
-    let r = if boss { 11.0 } else { 7.0 };
+    let r = if boss { 14.0 } else { 10.0 };
     if cleared {
         gfx::circle(x, y, r, rgb(accent));
         gfx::ring(x, y, r, r + 2.0, 0.0, 360.0, fade(rgb(0xFFFFFF), 0.6));
@@ -322,7 +357,7 @@ fn node(app: &App, x: f32, y: f32, stage: u32, boss: bool, accent: u32) {
         gfx::circle(x, y, r * 0.55, rgb(0xFFFFFF));
         gfx::ring(x, y, r, r + 2.0, 0.0, 360.0, rgb(0xFFFFFF));
     } else {
-        gfx::ring(x, y, r - 1.6, r, 0.0, 360.0, fade(rgb(art::EDGE), 0.9));
+        gfx::ring(x, y, r - 2.0, r, 0.0, 360.0, fade(rgb(art::EDGE), 0.9));
     }
 }
 
@@ -331,32 +366,33 @@ fn map(app: &App, view: &View) {
     let next = app.next_stage();
     let sector = Sector::of(next);
     let head = format!("{} {}  ·  {}", tr(app, text::SECTOR), sector.number(), sector.name().get(app.lang));
-    gfx::text(&head, bx, 14.0, 20.0, rgb(sector.accent()), Align::Left);
-    gfx::text(sector.blurb().get(app.lang), bx, 42.0, 12.0, rgb(art::DIM), Align::Left);
+    gfx::text(&head, bx, 2.0, H1, rgb(sector.accent()), Align::Left);
+    gfx::text(sector.blurb().get(app.lang), bx, 54.0, SMALL, rgb(art::DIM), Align::Left);
 
-    let x0 = bx + 122.0;
-    let step = ((bw - 122.0 - 16.0) / 8.0).min(52.0);
+    let x0 = bx + 168.0;
+    let step = ((bw - 168.0 - 16.0) / 8.0).min(64.0);
     for s in 0..4u32 {
-        let y = 74.0 + s as f32 * 46.0;
+        let y = 92.0 + s as f32 * 46.0;
         let sec = Sector::ALL[s as usize];
         let active = sec == sector;
         let label = format!("{}  {}", sec.number(), sec.name().get(app.lang));
-        gfx::text(&label, bx, y - 5.0, 12.0, rgb(if active { sec.accent() } else { art::DIM }), Align::Left);
+        gfx::text(&label, bx, y - 8.0, SMALL, rgb(if active { sec.accent() } else { art::DIM }), Align::Left);
         for i in 0..levels::SECTOR_LEN {
             let stage = s * levels::SECTOR_LEN + i + 1;
             let x = x0 + i as f32 * step + step / 2.0;
-            node(app, x, y + 2.0, stage, stage % levels::BOSS_EVERY == 0, sec.accent());
+            node(app, x, y + 6.0, stage, stage % levels::BOSS_EVERY == 0, sec.accent());
         }
     }
-    let y = 74.0 + 4.0 * 46.0;
-    gfx::text(tr(app, text::FINAL_BOSS), bx, y - 5.0, 12.0, rgb(art::VIOLET), Align::Left);
-    node(app, x0 + step / 2.0, y + 2.0, levels::FINAL_STAGE, true, art::VIOLET);
+    let y = 92.0 + 4.0 * 46.0;
+    gfx::text(tr(app, text::FINAL_BOSS), bx, y - 8.0, SMALL, rgb(art::VIOLET), Align::Left);
+    node(app, x0 + step / 2.0, y + 6.0, levels::FINAL_STAGE, true, art::VIOLET);
 
     let cx = view.w / 2.0;
-    let (bw2, bh) = (230.0, 32.0);
-    art::button(cx - bw2 / 2.0, 300.0, bw2, bh, tr(app, text::LAUNCH), app.cursor == 0, art::CYAN, 15.0);
-    art::button(cx - bw2 / 2.0, 340.0, bw2, bh, tr(app, text::RIFT_ENTER), app.cursor == 1, art::VIOLET, 15.0);
-    let desc = if app.cursor == 0 {
+    let (bw2, bh) = ((view.w - 80.0).min(340.0), ROW);
+    art::button(cx - bw2 / 2.0, 300.0, bw2, bh, tr(app, text::LAUNCH), app.cursor == 0, art::CYAN, BODY);
+    let second = 300.0 + bh + 8.0;
+    art::button(cx - bw2 / 2.0, second, bw2, bh, tr(app, text::RIFT_ENTER), app.cursor == 1, art::VIOLET, BODY);
+    let mut desc = if app.cursor == 0 {
         if next >= levels::FINAL_STAGE {
             tr(app, text::FINAL_BOSS).to_string()
         } else {
@@ -365,10 +401,10 @@ fn map(app: &App, view: &View) {
     } else {
         tr(app, text::RIFT_DESC).to_string()
     };
-    gfx::text(&desc, cx, 386.0, 12.0, rgb(art::DIM), Align::Center);
     if app.save.cleared >= levels::FINAL_STAGE {
-        gfx::text(tr(app, text::CLEARED), cx, 408.0, 13.0, rgb(art::GREEN), Align::Center);
+        desc = format!("{desc}  ·  {}", tr(app, text::CLEARED));
     }
+    gfx::text(&desc, cx, second + bh + 8.0, TINY, rgb(art::DIM), Align::Center);
 }
 
 // ---- Battle ------------------------------------------------------------
@@ -404,7 +440,8 @@ fn field(app: &App, view: &View, b: &Battle) {
     }
     if let Some(boss) = &b.boss {
         let flash = (boss.flash * 8.0).clamp(0.0, 1.0);
-        art::boss(ox + boss.x, oy + boss.y, boss.radius, boss.spin, flash, boss.phase, b.stage.sector.accent(), b.time);
+        let shape = b.stage.sector.number() + if b.stage.kind == Kind::Final { 4 } else { 0 };
+        art::boss(ox + boss.x, oy + boss.y, boss.radius, boss.spin, flash, boss.phase, b.stage.sector.accent(), b.time, shape);
     }
     let p = &b.player;
     if p.alive {
@@ -439,28 +476,28 @@ fn hud_left(app: &App, view: &View, b: &Battle) {
     let w = (view.fx - 24.0).max(40.0);
     let p = &b.player;
     let ship = b.run.ship;
-    gfx::text(ship.name.get(app.lang), x, 16.0, 16.0, rgb(ship.color), Align::Left);
+    gfx::text(ship.name.get(app.lang), x, 10.0, H2, rgb(ship.color), Align::Left);
 
-    gfx::text(tr(app, text::HULL), x, 46.0, 11.0, rgb(art::DIM), Align::Left);
-    art::pips(x, 62.0, p.hull, b.stats.max_hull, art::GREEN, 10.0, 3.0);
-    gfx::text(tr(app, text::SHIELD), x, 84.0, 11.0, rgb(art::DIM), Align::Left);
-    art::pips(x, 100.0, p.shield, b.stats.max_shield, art::CYAN, 10.0, 3.0);
-    gfx::text(tr(app, text::BOMB), x, 122.0, 11.0, rgb(art::DIM), Align::Left);
-    art::pips(x, 138.0, p.bombs, b.stats.max_bombs, art::ORANGE, 10.0, 3.0);
+    gfx::text(tr(app, text::HULL), x, 58.0, TINY, rgb(art::DIM), Align::Left);
+    art::pips(x, 84.0, p.hull, b.stats.max_hull, art::GREEN, 14.0, 3.0);
+    gfx::text(tr(app, text::SHIELD), x, 110.0, TINY, rgb(art::DIM), Align::Left);
+    art::pips(x, 136.0, p.shield, b.stats.max_shield, art::CYAN, 14.0, 3.0);
+    gfx::text(tr(app, text::BOMB), x, 162.0, TINY, rgb(art::DIM), Align::Left);
+    art::pips(x, 188.0, p.bombs, b.stats.max_bombs, art::ORANGE, 14.0, 3.0);
     if p.bombs < b.stats.max_bombs {
-        art::bar(x, 154.0, w.min(110.0), 5.0, p.bomb_charge, art::YELLOW, art::INK);
+        art::bar(x, 210.0, w.min(150.0), 6.0, p.bomb_charge, art::YELLOW, art::INK);
     }
 
     // The four module slots.
     for (i, m) in b.run.modules.iter().enumerate() {
         let slot = data::Slot::ALL[i];
-        let sy = 182.0 + i as f32 * 28.0;
+        let sy = 236.0 + i as f32 * 52.0;
         let color = m.map_or(art::EDGE, |m| m.rarity.color());
-        art::slot_icon(slot, x + 7.0, sy + 8.0, color);
+        art::slot_icon(slot, x + 9.0, sy + 12.0, color);
         let label = m.map_or(tr(app, NONE), |m| m.module().name.get(app.lang));
-        gfx::text(label, x + 20.0, sy, 11.0, rgb(if m.is_some() { art::TEXT } else { art::EDGE }), Align::Left);
+        gfx::text(label, x + 26.0, sy, SMALL, rgb(if m.is_some() { art::TEXT } else { art::EDGE }), Align::Left);
         if let Some(m) = m {
-            art::pips(x + 20.0, sy + 15.0, m.level as i32, m.rarity.levels() as i32, m.rarity.color(), 5.0, 2.0);
+            art::pips(x + 26.0, sy + 28.0, m.level as i32, m.rarity.levels() as i32, m.rarity.color(), 8.0, 2.0);
         }
     }
 }
@@ -479,26 +516,26 @@ fn hud_right(app: &App, view: &View, b: &Battle) {
         let within = (b.run.stage.saturating_sub(1)) % levels::SECTOR_LEN + 1;
         format!("{} {}-{}", tr(app, text::SECTOR), b.stage.sector.number(), within)
     };
-    gfx::text(&title, x, 16.0, 14.0, rgb(accent), Align::Left);
-    gfx::text(b.stage.sector.name().get(app.lang), x, 36.0, 11.0, rgb(art::DIM), Align::Left);
+    gfx::text(&title, x, 10.0, H2, rgb(accent), Align::Left);
+    gfx::text(b.stage.sector.name().get(app.lang), x, 52.0, SMALL, rgb(art::DIM), Align::Left);
 
-    gfx::text(tr(app, text::SCORE), x, 66.0, 11.0, rgb(art::DIM), Align::Left);
-    gfx::text(&b.run.score.to_string(), x, 80.0, 20.0, rgb(art::TEXT), Align::Left);
+    gfx::text(tr(app, text::SCORE), x, 88.0, TINY, rgb(art::DIM), Align::Left);
+    gfx::text(&b.run.score.to_string(), x, 108.0, H1, rgb(art::TEXT), Align::Left);
 
     if b.combo > 1 {
-        gfx::text(tr(app, text::COMBO), x, 114.0, 11.0, rgb(art::DIM), Align::Left);
-        gfx::text(&format!("x{}", b.combo), x, 128.0, 18.0, rgb(art::YELLOW), Align::Left);
+        gfx::text(tr(app, text::COMBO), x, 164.0, TINY, rgb(art::DIM), Align::Left);
+        gfx::text(&format!("x{}", b.combo), x, 182.0, H2, rgb(art::YELLOW), Align::Left);
         let hold = 3.0 * b.stats.combo_hold;
-        art::bar(x, 152.0, w.min(110.0), 4.0, b.combo_timer / hold, art::YELLOW, art::INK);
+        art::bar(x, 214.0, w.min(150.0), 6.0, b.combo_timer / hold, art::YELLOW, art::INK);
     }
 
-    gfx::text(tr(app, text::SHARDS), x, 174.0, 11.0, rgb(art::DIM), Align::Left);
-    gfx::text(&b.run.shards.to_string(), x, 188.0, 16.0, rgb(art::CYAN), Align::Left);
+    gfx::text(tr(app, text::SHARDS), x, 232.0, TINY, rgb(art::DIM), Align::Left);
+    gfx::text(&b.run.shards.to_string(), x, 250.0, H2, rgb(art::CYAN), Align::Left);
 
     if b.limit > 0.0 {
-        gfx::text(tr(app, text::RIFT_TIMER), x, 220.0, 11.0, rgb(art::DIM), Align::Left);
+        gfx::text(tr(app, text::RIFT_TIMER), x, 296.0, TINY, rgb(art::DIM), Align::Left);
         let color = if b.limit < 10.0 { art::RED } else { art::VIOLET };
-        gfx::text(&format!("{:.1}", b.limit), x, 234.0, 20.0, rgb(color), Align::Left);
+        gfx::text(&format!("{:.1}", b.limit), x, 316.0, H1, rgb(color), Align::Left);
     }
 }
 
@@ -506,13 +543,13 @@ fn hud_right(app: &App, view: &View, b: &Battle) {
 fn hud_compact(app: &App, view: &View, b: &Battle) {
     let x = view.fx + 8.0;
     let p = &b.player;
-    art::pips(x, 8.0, p.hull, b.stats.max_hull, art::GREEN, 8.0, 2.0);
-    art::pips(x, 20.0, p.shield, b.stats.max_shield, art::CYAN, 8.0, 2.0);
-    art::pips(x, 32.0, p.bombs, b.stats.max_bombs, art::ORANGE, 8.0, 2.0);
+    art::pips(x, 8.0, p.hull, b.stats.max_hull, art::GREEN, 12.0, 3.0);
+    art::pips(x, 28.0, p.shield, b.stats.max_shield, art::CYAN, 12.0, 3.0);
+    art::pips(x, 48.0, p.bombs, b.stats.max_bombs, art::ORANGE, 12.0, 3.0);
     let right = view.fx + gfx::FIELD_W - 8.0;
-    gfx::text(&b.run.score.to_string(), right, 8.0, 14.0, rgb(art::TEXT), Align::Right);
+    gfx::text(&b.run.score.to_string(), right, 8.0, SMALL, rgb(art::TEXT), Align::Right);
     if b.combo > 1 {
-        gfx::text(&format!("x{}", b.combo), right, 26.0, 13.0, rgb(art::YELLOW), Align::Right);
+        gfx::text(&format!("x{}", b.combo), right, 38.0, SMALL, rgb(art::YELLOW), Align::Right);
     }
     let _ = app;
 }
@@ -521,14 +558,14 @@ fn banners(app: &App, view: &View, b: &Battle) {
     let cx = view.fx + gfx::FIELD_W / 2.0;
     match b.phase {
         Phase::Ready => {
-            gfx::text_glow(tr(app, text::GET_READY), cx, 196.0, 30.0, rgb(0xFFFFFF), fade(rgb(art::CYAN), 0.9), Align::Center);
+            gfx::text_glow(tr(app, text::GET_READY), cx, 180.0, 44.0, rgb(0xFFFFFF), fade(rgb(art::CYAN), 0.9), Align::Center);
         }
         Phase::Fight if b.stage_time < 0.8 => {
-            gfx::text_glow(tr(app, text::GO), cx, 196.0, 34.0, rgb(0xFFFFFF), fade(rgb(art::YELLOW), 0.9), Align::Center);
+            gfx::text_glow(tr(app, text::GO), cx, 178.0, 52.0, rgb(0xFFFFFF), fade(rgb(art::YELLOW), 0.9), Align::Center);
         }
         Phase::Clear => {
             let s = if matches!(b.stage.kind, Kind::Boss | Kind::Final) { tr(app, text::BOSS_DOWN) } else { tr(app, text::STAGE_CLEAR) };
-            gfx::text_glow(s, cx, 196.0, 28.0, rgb(0xFFFFFF), fade(rgb(art::GREEN), 0.9), Align::Center);
+            gfx::text_glow(s, cx, 180.0, 40.0, rgb(0xFFFFFF), fade(rgb(art::GREEN), 0.9), Align::Center);
         }
         _ => {}
     }
@@ -539,30 +576,31 @@ fn banners(app: &App, view: &View, b: &Battle) {
                 tr(app, text::WARNING),
                 cx,
                 150.0,
-                17.0,
+                26.0,
                 fade(rgb(art::RED), a),
                 fade(rgb(0x000000), 0.85),
                 Align::Center,
             );
         }
-        let x = view.fx + 20.0;
-        let w = gfx::FIELD_W - 40.0;
-        gfx::text(boss.name.get(app.lang), x, 8.0, 12.0, rgb(art::TEXT), Align::Left);
-        art::bar(x, 25.0, w, 8.0, boss.hp / boss.max_hp, b.stage.sector.accent(), art::INK);
+        let x = view.fx + 16.0;
+        let w = gfx::FIELD_W - 32.0;
+        gfx::text(boss.name.get(app.lang), x, 4.0, TINY, rgb(art::TEXT), Align::Left);
+        art::bar(x, 30.0, w, 10.0, boss.hp / boss.max_hp, b.stage.sector.accent(), art::INK);
     }
 }
 
 fn pause(app: &App, view: &View) {
-    gfx::rect(0.0, 0.0, view.w, view.h, fade(rgb(art::BG), 0.74));
+    gfx::rect(0.0, 0.0, view.w, view.h, fade(rgb(art::BG), 0.78));
     let cx = view.w / 2.0;
-    gfx::text_glow(tr(app, text::PAUSED), cx, 150.0, 30.0, rgb(0xFFFFFF), fade(rgb(art::MAGENTA), 0.9), Align::Center);
-    art::button(cx - 110.0, 210.0, 220.0, 34.0, tr(app, text::RESUME), app.cursor == 0, art::CYAN, 15.0);
-    art::button(cx - 110.0, 252.0, 220.0, 34.0, tr(app, text::QUIT_RUN), app.cursor == 1, art::RED, 15.0);
+    gfx::text_glow(tr(app, text::PAUSED), cx, 120.0, H1, rgb(0xFFFFFF), fade(rgb(art::MAGENTA), 0.9), Align::Center);
+    let bw = (view.w - 100.0).min(360.0);
+    art::button(cx - bw / 2.0, 200.0, bw, ROW, tr(app, text::RESUME), app.cursor == 0, art::CYAN, BODY);
+    art::button(cx - bw / 2.0, 200.0 + ROW + 10.0, bw, ROW, tr(app, text::QUIT_RUN), app.cursor == 1, art::RED, BODY);
     // The number a slow device can be judged by, without leaving the fight.
     if app.fps > 0.0 {
         let (sw, sh) = gfx::screen_size();
         let line = format!("{:.0} fps · {:.0} ms · {sw}x{sh}", app.fps, 1000.0 / app.fps.max(1.0));
-        gfx::text(&line, cx, 302.0, 11.0, fade(rgb(art::DIM), 0.9), Align::Center);
+        gfx::text(&line, cx, 380.0, SMALL, fade(rgb(art::DIM), 0.9), Align::Center);
     }
 }
 
@@ -570,53 +608,56 @@ fn pause(app: &App, view: &View) {
 
 fn upgrade(app: &App, view: &View) {
     let cx = view.w / 2.0;
-    gfx::text_glow(tr(app, text::PICK_UPGRADE), cx, 38.0, 24.0, rgb(0xFFFFFF), fade(rgb(art::CYAN), 0.9), Align::Center);
-    let n = app.choices.len();
-    let (cw, ch, gap) = (168.0, 156.0, 14.0);
-    let total = n as f32 * cw + n.saturating_sub(1) as f32 * gap;
+    gfx::text_glow(tr(app, text::PICK_UPGRADE), cx, 16.0, H1, rgb(0xFFFFFF), fade(rgb(art::CYAN), 0.9), Align::Center);
+    let n = app.choices.len().max(1);
+    let gap = 12.0;
+    let total = (view.w - 32.0).min(700.0);
+    let cw = (total - gap * (n as f32 - 1.0)) / n as f32;
     let x0 = cx - total / 2.0;
+    let (y, ch) = (80.0, 326.0);
     for (i, id) in app.choices.iter().enumerate() {
         let Some(u) = data::upgrade_by_id(id) else { continue };
         let x = x0 + i as f32 * (cw + gap);
-        let y = 146.0;
         let sel = app.cursor == i;
         art::panel(x, y, cw, ch, if sel { art::YELLOW } else { art::EDGE }, 1.0);
-        gfx::text(u.name.get(app.lang), x + cw / 2.0, y + 14.0, 16.0, rgb(if sel { 0xFFFFFF } else { art::TEXT }), Align::Center);
-        gfx::text_wrapped(u.desc.get(app.lang), x + 14.0, y + 48.0, cw - 28.0, 13.0, 19.0, rgb(art::DIM), Align::Center);
+        gfx::text(u.name.get(app.lang), x + cw / 2.0, y + 18.0, BODY, rgb(if sel { 0xFFFFFF } else { art::TEXT }), Align::Center);
+        gfx::text_wrapped(u.desc.get(app.lang), x + 14.0, y + 70.0, cw - 28.0, SMALL, 36.0, rgb(art::DIM), Align::Center);
         let level = app.run.as_ref().map_or(0, |r| r.upgrade_level(u.id));
-        let pw = u.max as f32 * 9.0;
-        art::pips(x + cw / 2.0 - pw / 2.0, y + ch - 40.0, level as i32, u.max as i32, art::YELLOW, 7.0, 2.0);
-        gfx::text(&format!("{}/{}", level, u.max), x + cw / 2.0, y + ch - 26.0, 11.0, rgb(art::DIM), Align::Center);
+        let pw = u.max as f32 * 13.0;
+        art::pips(x + cw / 2.0 - pw / 2.0, y + ch - 70.0, level as i32, u.max as i32, art::YELLOW, 11.0, 2.0);
+        gfx::text(&format!("{}/{}", level, u.max), x + cw / 2.0, y + ch - 44.0, TINY, rgb(art::DIM), Align::Center);
     }
 }
 
 fn loot(app: &App, view: &View) {
     let Some(found) = app.loot.first().copied() else { return };
     let cx = view.w / 2.0;
-    gfx::text_glow(tr(app, text::LOOT), cx, 46.0, 24.0, rgb(0xFFFFFF), fade(rgb(art::MAGENTA), 0.9), Align::Center);
+    gfx::text_glow(tr(app, text::LOOT), cx, 16.0, H1, rgb(0xFFFFFF), fade(rgb(art::MAGENTA), 0.9), Align::Center);
     let module = found.module();
     let color = found.rarity.color();
-    let (cw, ch) = (310.0, 172.0);
+    let cw = (view.w - 40.0).min(560.0);
+    let ch = 268.0;
     let x = cx - cw / 2.0;
-    let y = 118.0;
+    let y = 78.0;
     art::panel(x, y, cw, ch, color, 1.0);
-    art::slot_icon(module.slot, x + 24.0, y + 24.0, color);
-    gfx::text(found.rarity.name().get(app.lang), cx, y + 12.0, 12.0, rgb(color), Align::Center);
-    gfx::text(module.name.get(app.lang), cx, y + 32.0, 22.0, rgb(0xFFFFFF), Align::Center);
-    gfx::text(module.slot.name().get(app.lang), cx, y + 64.0, 12.0, rgb(art::DIM), Align::Center);
-    gfx::text(module.desc.get(app.lang), cx, y + 90.0, 14.0, rgb(art::TEXT), Align::Center);
-    gfx::text(&effect_text(found), cx, y + 116.0, 15.0, rgb(color), Align::Center);
+    art::slot_icon(module.slot, x + 34.0, y + 34.0, color);
+    gfx::text(found.rarity.name().get(app.lang), cx, y + 18.0, SMALL, rgb(color), Align::Center);
+    gfx::text(module.name.get(app.lang), cx, y + 52.0, H1, rgb(0xFFFFFF), Align::Center);
+    gfx::text(module.slot.name().get(app.lang), cx, y + 108.0, SMALL, rgb(art::DIM), Align::Center);
+    gfx::text(module.desc.get(app.lang), cx, y + 146.0, BODY, rgb(art::TEXT), Align::Center);
+    gfx::text(&effect_text(found), cx, y + 196.0, H2, rgb(color), Align::Center);
     let current = app.run.as_ref().and_then(|r| r.in_slot(module.slot));
     let fitted = match current {
         Some(c) => format!("{}: {} · {}", tr(app, text::EQUIP), c.module().name.get(app.lang), c.rarity.name().get(app.lang)),
         None => format!("{}: {}", tr(app, text::EQUIP), tr(app, NONE)),
     };
-    gfx::text(&fitted, cx, y + 150.0, 12.0, rgb(art::DIM), Align::Center);
+    gfx::text(&fitted, cx, y + 250.0, TINY, rgb(art::DIM), Align::Center);
     if app.loot.len() > 1 {
-        gfx::text(&format!("+{}", app.loot.len() - 1), x + cw - 16.0, y + 12.0, 12.0, rgb(art::DIM), Align::Right);
+        gfx::text(&format!("+{}", app.loot.len() - 1), x + cw - 18.0, y + 16.0, SMALL, rgb(art::DIM), Align::Right);
     }
-    art::button(cx - 150.0, 314.0, 142.0, 34.0, tr(app, text::EQUIP), app.cursor == 0, color, 15.0);
-    art::button(cx + 8.0, 314.0, 142.0, 34.0, tr(app, text::KEEP), app.cursor == 1, art::EDGE, 15.0);
+    let bw = (cw - 20.0) / 2.0;
+    art::button(cx - bw - 6.0, 366.0, bw, ROW, tr(app, text::EQUIP), app.cursor == 0, color, BODY);
+    art::button(cx + 6.0, 366.0, bw, ROW, tr(app, text::KEEP), app.cursor == 1, art::EDGE, BODY);
 }
 
 // ---- Result ------------------------------------------------------------
@@ -629,9 +670,10 @@ fn result(app: &App, view: &View) {
         Outcome::Defeat => (tr(app, text::DEFEAT), art::RED),
         Outcome::Retreat => (tr(app, text::RETREAT), art::ORANGE),
     };
-    gfx::text_glow(title, cx, 36.0, 30.0, rgb(0xFFFFFF), fade(rgb(accent), 0.9), Align::Center);
+    gfx::text_glow(title, cx, 14.0, H1, rgb(0xFFFFFF), fade(rgb(accent), 0.9), Align::Center);
     let (bx, bw) = (box_x(view), box_w(view));
-    art::panel(bx, 88.0, bw, 174.0, accent, 1.0);
+    let (py, ph) = (72.0, 262.0);
+    art::panel(bx, py, bw, ph, accent, 1.0);
     let where_to = if r.wave > 0 {
         format!("{} {}", tr(app, text::ENDLESS_WAVE), r.wave)
     } else {
@@ -645,12 +687,14 @@ fn result(app: &App, view: &View) {
         (tr(app, REACHED).to_string(), where_to),
     ];
     for (i, (k, v)) in rows.iter().enumerate() {
-        let y = 108.0 + i as f32 * 30.0;
-        gfx::text(k, bx + 24.0, y, 14.0, rgb(art::DIM), Align::Left);
-        gfx::text(v, bx + bw - 24.0, y, 17.0, rgb(art::TEXT), Align::Right);
+        let y = py + 18.0 + i as f32 * 48.0;
+        gfx::text(k, bx + 24.0, y, SMALL, rgb(art::DIM), Align::Left);
+        gfx::text(v, bx + bw - 24.0, y, BODY, rgb(art::TEXT), Align::Right);
     }
+    let mut y = py + ph + 8.0;
     if r.new_best {
-        gfx::text(tr(app, text::NEW_BEST), cx, 278.0, 16.0, rgb(art::YELLOW), Align::Center);
+        gfx::text(tr(app, text::NEW_BEST), cx, y - 4.0, BODY, rgb(art::YELLOW), Align::Center);
+        y += 38.0;
     }
     if !r.unlocked.is_empty() {
         let names: Vec<&str> = r
@@ -660,23 +704,25 @@ fn result(app: &App, view: &View) {
             .map(|s| s.name.get(app.lang))
             .collect();
         let line = format!("{}: {}", tr(app, UNLOCKED), names.join(" · "));
-        gfx::text(&line, cx, 302.0, 13.0, rgb(art::GREEN), Align::Center);
+        gfx::text(&line, cx, y, SMALL, rgb(art::GREEN), Align::Center);
     }
-    art::button(cx - 110.0, 336.0, 220.0, 34.0, tr(app, text::NEXT), true, accent, 15.0);
+    let bw2 = (view.w - 100.0).min(360.0);
+    art::button(cx - bw2 / 2.0, 382.0, bw2, ROW, tr(app, text::NEXT), true, accent, BODY);
 }
 
 // ---- Settings ----------------------------------------------------------
 
 fn settings(app: &App, view: &View, c: &Controls) {
     let cx = view.w / 2.0;
-    gfx::text_glow(tr(app, text::SETTINGS), cx, 28.0, 26.0, rgb(0xFFFFFF), fade(rgb(art::VIOLET), 0.9), Align::Center);
+    gfx::text_glow(tr(app, text::SETTINGS), cx, 2.0, H1, rgb(0xFFFFFF), fade(rgb(art::VIOLET), 0.9), Align::Center);
     let (bx, bw) = (box_x(view), box_w(view));
-    art::panel(bx, 70.0, bw, 232.0, art::VIOLET, 1.0);
+    let panel_y = 56.0;
+    art::panel(bx, panel_y, bw, 358.0, art::VIOLET, 1.0);
     for (i, item) in SettingsItem::ALL.iter().enumerate() {
-        let y = 86.0 + i as f32 * 32.0;
+        let y = panel_y + 18.0 + i as f32 * ROW;
         let sel = app.cursor == i;
         if sel {
-            gfx::rrect(bx + 8.0, y - 5.0, bw - 16.0, 28.0, 6.0, fade(rgb(art::VIOLET), 0.22));
+            gfx::rrect(bx + 10.0, y - 8.0, bw - 20.0, ROW - 4.0, 8.0, fade(rgb(art::VIOLET), 0.24));
         }
         let label = match item {
             SettingsItem::Language => tr(app, text::LANGUAGE),
@@ -687,17 +733,17 @@ fn settings(app: &App, view: &View, c: &Controls) {
             SettingsItem::Reset => tr(app, text::RESET_SAVE),
             SettingsItem::Back => tr(app, text::BACK),
         };
-        gfx::text(label, bx + 24.0, y, 15.0, rgb(if sel { 0xFFFFFF } else { art::TEXT }), Align::Left);
+        gfx::text(label, bx + 26.0, y, BODY, rgb(if sel { 0xFFFFFF } else { art::TEXT }), Align::Left);
         match item {
             SettingsItem::Language => {
                 let v = if app.lang == Lang::Zh { tr(app, text::LANGUAGE_ZH) } else { tr(app, text::LANGUAGE_EN) };
-                gfx::text(v, bx + bw - 24.0, y, 15.0, rgb(art::CYAN), Align::Right);
+                gfx::text(v, bx + bw - 26.0, y, BODY, rgb(art::CYAN), Align::Right);
             }
-            SettingsItem::Music => art::bar(bx + bw - 174.0, y + 5.0, 150.0, 10.0, app.save.music, art::MAGENTA, art::INK),
-            SettingsItem::Sfx => art::bar(bx + bw - 174.0, y + 5.0, 150.0, 10.0, app.save.sfx, art::CYAN, art::INK),
+            SettingsItem::Music => art::bar(bx + bw - 220.0, y + 8.0, 194.0, 14.0, app.save.music, art::MAGENTA, art::INK),
+            SettingsItem::Sfx => art::bar(bx + bw - 220.0, y + 8.0, 194.0, 14.0, app.save.sfx, art::CYAN, art::INK),
             SettingsItem::Shake => {
                 let v = if app.save.shake { tr(app, text::ON) } else { tr(app, text::OFF) };
-                gfx::text(v, bx + bw - 24.0, y, 15.0, rgb(if app.save.shake { art::GREEN } else { art::DIM }), Align::Right);
+                gfx::text(v, bx + bw - 26.0, y, BODY, rgb(if app.save.shake { art::GREEN } else { art::DIM }), Align::Right);
             }
             SettingsItem::Quality => {
                 let (v, c) = match app.save.quality {
@@ -706,7 +752,7 @@ fn settings(app: &App, view: &View, c: &Controls) {
                     3 => (tr(app, text::Q_LOW), art::DIM),
                     _ => (tr(app, text::Q_AUTO), art::CYAN),
                 };
-                gfx::text(v, bx + bw - 24.0, y, 15.0, rgb(c), Align::Right);
+                gfx::text(v, bx + bw - 26.0, y, BODY, rgb(c), Align::Right);
             }
             _ => {}
         }
@@ -733,10 +779,11 @@ fn settings(app: &App, view: &View, c: &Controls) {
     // A device that reports one press twice says so here, which is the number
     // to ask for when a menu will not stay put.
     let line = if c.dupes() > 0 { format!("{line} · {} {}", tr(app, text::DUPES), c.dupes()) } else { line };
-    gfx::text(&line, cx, 308.0, 12.0, rgb(art::DIM), Align::Center);
+    gfx::text(&line, cx, 426.0, TINY, rgb(art::DIM), Align::Center);
     if app.confirm_reset {
-        art::panel(cx - 160.0, 330.0, 320.0, 74.0, art::RED, 1.0);
-        gfx::text(tr(app, text::RESET_ASK), cx, 344.0, 15.0, rgb(0xFFFFFF), Align::Center);
+        let bw2 = (view.w - 60.0).min(420.0);
+        art::panel(cx - bw2 / 2.0, 300.0, bw2, 140.0, art::RED, 1.0);
+        gfx::text(tr(app, text::RESET_ASK), cx, 322.0, BODY, rgb(0xFFFFFF), Align::Center);
         let line = format!(
             "{} {}  ·  {} {}",
             c.key_label(Pad::A),
@@ -744,6 +791,6 @@ fn settings(app: &App, view: &View, c: &Controls) {
             c.key_label(Pad::B),
             tr(app, text::CANCEL)
         );
-        gfx::text(&line, cx, 374.0, 12.0, rgb(art::DIM), Align::Center);
+        gfx::text(&line, cx, 386.0, SMALL, rgb(art::DIM), Align::Center);
     }
 }

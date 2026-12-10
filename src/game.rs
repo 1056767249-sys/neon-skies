@@ -425,6 +425,10 @@ pub enum BulletKind {
     Heavy,
     Ring,
     Curve,
+    /// A spinning rhombus: a ring shot that reads as a ring.
+    Diamond,
+    /// A four-point star, for spirals.
+    Star,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1216,14 +1220,14 @@ impl Battle {
                 let n = 12;
                 for i in 0..n {
                     let a = i as f32 / n as f32 * std::f32::consts::TAU + shots as f32 * 0.2;
-                    add(x, y, a, speed * 0.85, BulletKind::Ring, 3.4, 0.0, false);
+                    add(x, y, a, speed * 0.85, BulletKind::Diamond, 3.4, 0.0, false);
                 }
             }
             Pattern::Spiral => {
                 let n = 3;
                 for i in 0..n {
                     let a = shots as f32 * 0.42 + i as f32 * std::f32::consts::TAU / n as f32;
-                    add(x, y, a, speed * 0.9, BulletKind::Orb, 3.0, 0.0, false);
+                    add(x, y, a, speed * 0.9, BulletKind::Star, 3.0, 0.0, false);
                 }
             }
             Pattern::Column => {
