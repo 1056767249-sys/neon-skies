@@ -30,47 +30,65 @@ pub fn rarity_color(r: Rarity) -> Color {
 
 // ---- Background --------------------------------------------------------
 
-/// A star that scrolls down the field.
+/// How many stars the sky holds at full detail. This is also the frame's
+/// cost: one small light each, so it stays well under a hundred.
+const STAR_COUNT: usize = 48;
+
+/// A star that drifts down the field at its own pace.
 #[derive(Clone, Copy)]
 struct Star {
     x: f32,
     y: f32,
+    /// How fast this one falls, relative to the sky's own scroll.
     speed: f32,
     size: f32,
     tint: u32,
+    /// Where this star starts in its twinkle, so the sky does not pulse as one.
+    phase: f32,
+    /// Twinkles per second: a slow shimmer, not a flicker.
+    blink: f32,
 }
 
-/// The scrolling backdrop: stars, a grid and a sector-tinted haze.
+/// The drifting backdrop: stars, a grid and a sector-tinted haze.
 pub struct Backdrop {
     stars: Vec<Star>,
     pub scroll: f32,
+    /// Real seconds since launch, for the twinkle. Kept apart from `scroll`
+    /// because the twinkle should not speed up with the battle's scroll.
+    time: f32,
 }
 
 impl Backdrop {
     pub fn new() -> Backdrop {
         // A fixed pattern, so the sky looks the same on every launch.
-        let mut stars = Vec::with_capacity(70);
+        let mut stars = Vec::with_capacity(STAR_COUNT);
         let mut seed = 0x9E37_79B9u32;
-        for _ in 0..70 {
+        for _ in 0..STAR_COUNT {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let a = (seed >> 8) as f32 / (1u32 << 24) as f32;
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let b = (seed >> 8) as f32 / (1u32 << 24) as f32;
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let c = (seed >> 8) as f32 / (1u32 << 24) as f32;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let d = (seed >> 8) as f32 / (1u32 << 24) as f32;
             stars.push(Star {
                 x: a,
                 y: b,
-                speed: 0.25 + c * 0.75,
+                speed: 0.3 + c * 0.7,
                 size: 0.6 + c * 1.2,
                 tint: if c > 0.7 { CYAN } else if c > 0.4 { MAGENTA } else { TEXT },
+                phase: d,
+                // One full breath every three to seven seconds.
+                blink: 0.15 + d * 0.13,
             });
         }
-        Backdrop { stars, scroll: 0.0 }
+        Backdrop { stars, scroll: 0.0, time: 0.0 }
     }
 
     pub fn update(&mut self, dt: f32, speed: f32) {
         self.scroll += dt * speed;
+        self.time += dt;
     }
 
     /// Draws the backdrop across the whole screen, then the field's grid.
@@ -83,17 +101,24 @@ impl Backdrop {
         // what the game looks like, so it stays at every budget: one light is
         // one quad in the frame's single additive pass.
         gfx::light(view.fx + gfx::FIELD_W / 2.0, view.h * 0.42, 260.0, fade(rgb(accent), 0.10 + flash * 0.06));
-        // Seventy stars are seventy draw calls, so a slow device keeps a
-        // thinner sky, but never an empty one.
+        // The sky is a slow drift of small lights, not a screen of flicker:
+        // each star falls at its own pace and brightens on a long, shallow
+        // cycle. A slow device shows fewer of them, never none.
         let stars = match quality {
             gfx::HIGH | gfx::MEDIUM => self.stars.len(),
-            _ => 40,
+            _ => 30,
         };
+        let t = self.time;
         for s in self.stars.iter().take(stars) {
-            let y = (s.y + self.scroll * s.speed * 0.12).fract() * view.h;
-            let x = s.x * view.w;
-            let twinkle = 0.55 + 0.45 * ((self.scroll * 2.0 + s.x * 40.0).sin());
-            gfx::circle(x, y, s.size, fade(rgb(s.tint), twinkle * 0.7));
+            // A couple of pixels a second in a menu, a dozen in battle: the
+            // field behind the fight, not a warp tunnel through it.
+            let y = (s.y + self.scroll * 0.16 * s.speed / view.h).fract() * view.h;
+            // A little sideways sway, so the field is not a fixed raster.
+            let sway = (t * 0.22 + s.phase * 6.0).sin() * 1.8;
+            let x = (s.x * view.w + sway).rem_euclid(view.w);
+            // Never off: a slight shimmer, about a fifth of its brightness.
+            let twinkle = 0.82 + 0.18 * (t * s.blink * std::f32::consts::TAU + s.phase * std::f32::consts::TAU).sin();
+            gfx::circle(x, y, s.size, fade(rgb(s.tint), twinkle));
         }
         // The field itself: a darker strip with a neon grid.
         let fx = view.fx;
@@ -106,7 +131,9 @@ impl Backdrop {
             gfx::MEDIUM => 60.0,
             _ => 80.0,
         };
-        let off = (self.scroll * 40.0).rem_euclid(step);
+        // The grid keeps the same slow pace as the sky, so the background
+        // reads as one drifting scene rather than a strobe behind the fight.
+        let off = (self.scroll * 2.0).rem_euclid(step);
         let mut y = -step + off;
         while y < view.h {
             gfx::line(fx, y, fx + gfx::FIELD_W, y, 1.0, grid);
@@ -667,7 +694,7 @@ mod tests {
     #[test]
     fn the_backdrop_has_stars_and_scrolls() {
         let mut b = Backdrop::new();
-        assert_eq!(b.stars.len(), 70);
+        assert_eq!(b.stars.len(), STAR_COUNT);
         let before = b.scroll;
         b.update(1.0, 60.0);
         assert!(b.scroll > before);
@@ -675,6 +702,25 @@ mod tests {
         for s in &b.stars {
             assert!((0.0..1.0).contains(&s.x) && (0.0..1.0).contains(&s.y));
             assert!(s.speed > 0.0 && s.size > 0.0);
+            assert!((0.0..1.0).contains(&s.phase));
+            // A slow shimmer: one breath every few seconds, never a flicker.
+            assert!((0.1..0.3).contains(&s.blink), "{} twinkles too fast", s.blink);
+        }
+    }
+
+    /// The sky must drift, and must drift slowly: a star crossing the screen
+    /// in under a minute would read as a warp effect, not a background.
+    #[test]
+    fn the_sky_drifts_slowly() {
+        let mut b = Backdrop::new();
+        // A second at the battle's scroll speed.
+        b.update(1.0, 90.0);
+        let h = 480.0;
+        for s in &b.stars {
+            let px_per_s = 90.0 * 0.16 * s.speed;
+            assert!(px_per_s > 1.0, "{} px/s is standing still", px_per_s);
+            assert!(px_per_s < 30.0, "{} px/s is streaking", px_per_s);
+            assert!(h / px_per_s > 10.0, "a star crosses in {} s", h / px_per_s);
         }
     }
 

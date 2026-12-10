@@ -170,7 +170,11 @@ impl App {
         let mut fx = Fx::default();
         fx.shake_enabled = save.shake;
         let mut app = App {
-            screen: if save.seen_intro { Screen::Title } else { Screen::Cutscene },
+            // The opening plays at every launch. `seen_intro` is still written
+            // to the save, but it no longer decides whether a player gets the
+            // story: a handheld is picked up and put down, and the animation is
+            // part of starting the game, not a one-off.
+            screen: Screen::Cutscene,
             save,
             lang,
             time: 0.0,
@@ -1083,11 +1087,28 @@ mod tests {
         }
     }
 
+    /// The opening plays at every launch, even for a save that has already
+    /// seen it once: it is part of starting the game, not a tutorial flag.
+    #[test]
+    fn the_opening_plays_on_every_launch() {
+        let dir = std::env::temp_dir().join("neon-skies-app-tests");
+        let mut save = Save::in_dir(dir);
+        save.seen_intro = true;
+        let a = App::new(save, Audio::silent());
+        assert_eq!(a.screen, Screen::Cutscene);
+        // And it can be skipped, so a player is never held in it.
+        let mut b = app();
+        let mut c = Controls::new();
+        c.fake_press(Pad::Start);
+        c.slice(true);
+        b.update(1.0 / 60.0, &c);
+        assert_eq!(b.screen, Screen::Title);
+    }
+
     /// A stage that was played must count towards the result, even when
     /// the run ends without clearing it.
     #[test]
-    fn a_defeat_banks_what_the_stage_earned() {
-        let mut a = app();
+    fn a_defeat_banks_what_the_stage_earned() {        let mut a = app();
         a.pose("result");
         let r = a.result.as_ref().expect("the run should have ended");
         assert!(r.score > 0, "score was {}", r.score);
