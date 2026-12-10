@@ -94,6 +94,9 @@ pub const Q_AUTO: Text = Text::new("自动", "Auto");
 pub const Q_HIGH: Text = Text::new("高", "High");
 pub const Q_MEDIUM: Text = Text::new("中", "Medium");
 pub const Q_LOW: Text = Text::new("低", "Low");
+/// Presses the input layer dropped because the device reported one press
+/// more than once. Shown only when it happens.
+pub const DUPES: Text = Text::new("重复按键", "Dup presses");
 pub const RESET_SAVE: Text = Text::new("清除存档", "Erase save");
 pub const RESET_ASK: Text = Text::new("确定清除全部进度？", "Erase all progress?");
 pub const RESET_DONE: Text = Text::new("进度已清除", "Progress erased");

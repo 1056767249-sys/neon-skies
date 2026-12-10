@@ -46,6 +46,10 @@ impl Pad {
 
 const DIRS: [Pad; 4] = [Pad::Up, Pad::Down, Pad::Left, Pad::Right];
 
+/// The shortest gap between two accepted presses of one button: a human tap
+/// is never quicker, and anything that reports the same press twice is.
+const DEBOUNCE: f64 = 0.09;
+
 /// The controls for one frame.
 pub struct Controls {
     input: Input,
@@ -53,9 +57,19 @@ pub struct Controls {
     held: [f32; 4],
     repeat: [bool; 4],
     stick: (f32, f32),
-    /// Buttons pressed this frame, computed from the previous frame's state.
+    /// Buttons whose press this frame was accepted, after the debounce.
     pressed: [bool; 14],
+    /// Whether each button was active at the previous poll, so an edge is the
+    /// moment it became active.
     previous: [bool; 14],
+    /// When each button's press was last accepted, in seconds.
+    accepted: [f64; 14],
+    /// Whether each button has been released since that press. A switch that
+    /// bounces, or a driver that reports one press more than once, otherwise
+    /// steps a menu several rows for a single tap.
+    armed: [bool; 14],
+    /// Presses dropped as duplicates, shown in the settings.
+    dupes: Cell<u32>,
     /// True when no real controller has ever been seen, so on-screen hints
     /// name the keyboard keys.
     keyboard_only: bool,
@@ -75,6 +89,9 @@ impl Controls {
             stick: (0.0, 0.0),
             pressed: [false; 14],
             previous: [false; 14],
+            accepted: [-1.0; 14],
+            armed: [true; 14],
+            dupes: Cell::new(0),
             keyboard_only: true,
             edges: Cell::new(true),
         }
@@ -85,7 +102,14 @@ impl Controls {
         // A fresh poll starts a new frame, and the first slice of it owns the
         // frame's button edges.
         self.edges.set(true);
-        self.frame = self.input.read(time, false);
+        let frame = self.input.read(time, false);
+        self.ingest(time, dt, frame);
+    }
+
+    /// Turns one frame of device state into presses, repeats and a direction.
+    /// It is the whole of `poll` but the reading, so a test can feed it.
+    fn ingest(&mut self, time: f64, dt: f32, frame: gizlet_device_input::Frame) {
+        self.frame = frame;
         let all = [
             Pad::Up,
             Pad::Down,
@@ -102,12 +126,27 @@ impl Controls {
             Pad::Select,
             Pad::Start,
         ];
-        self.previous = self.pressed;
         for (i, pad) in all.iter().enumerate() {
             // `active` also counts a tap released between two frames, so a
             // quick press is never lost.
             let now = self.frame.active(pad.button());
-            self.pressed[i] = now && !self.previous[i];
+            let edge = now && !self.previous[i];
+            self.previous[i] = now;
+            if !now {
+                self.armed[i] = true;
+            }
+            // One press, one step: a second edge for the same button within
+            // the gap -- bounce, a driver reporting the press twice, or the
+            // repeat of a switch that never quite released -- is dropped.
+            let fresh = fresh(edge, self.armed[i], self.accepted[i], time);
+            if edge && !fresh {
+                self.dupes.set(self.dupes.get() + 1);
+            }
+            if fresh {
+                self.accepted[i] = time;
+                self.armed[i] = false;
+            }
+            self.pressed[i] = fresh;
         }
         if !self.frame.controllers.is_empty() {
             self.keyboard_only = false;
@@ -137,6 +176,17 @@ impl Controls {
 
     pub fn pressed(&self, b: Pad) -> bool {
         self.edges.get() && self.pressed[b as usize]
+    }
+
+    /// Presses the debounce dropped as duplicates, since the game started.
+    pub fn dupes(&self) -> u32 {
+        self.dupes.get()
+    }
+
+    /// The test-only entry to the frame's junction: a press with no device.
+    #[cfg(test)]
+    pub fn fake_press(&mut self, b: Pad) {
+        self.pressed[b as usize] = true;
     }
 
     /// Pressed, or repeating while held: for menu directions. Both are edge
@@ -207,6 +257,13 @@ impl Controls {
     }
 }
 
+/// Whether an edge is a press to act on, rather than the same press arriving
+/// again: it must be a real rising edge, the button must have been released
+/// since, and enough time must have passed.
+fn fresh(edge: bool, armed: bool, since: f64, time: f64) -> bool {
+    edge && armed && time - since >= DEBOUNCE
+}
+
 /// Menu auto-repeat for one direction: how long it has now been held, and
 /// whether it repeats this frame. It repeats only while still held, first
 /// after 0.38 s and then every 0.11 s.
@@ -223,7 +280,7 @@ fn repeat(held: f32, down: bool, dt: f32) -> (f32, bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{repeat, Controls, Pad};
+    use super::{fresh, repeat, Controls, Pad};
 
     /// Counts repeats over `frames` held frames, then one released frame.
     fn run(frames: usize) -> (usize, bool) {
@@ -274,5 +331,56 @@ mod tests {
         assert!(!c.pressed(Pad::A));
         assert!(!c.nav(Pad::Down));
         assert_eq!(c.movement(), (0.0, 0.0));
+    }
+
+    /// One physical press that a switch or a driver reports more than once is
+    /// one press. A real second tap, after the button came up, still counts.
+    #[test]
+    fn a_press_reported_twice_is_one_press() {
+        assert!(fresh(true, true, -1.0, 10.0), "the first press is taken");
+        // Reported again 16 ms later, without ever being released.
+        assert!(!fresh(true, false, 10.0, 10.016));
+        assert!(!fresh(true, false, 10.0, 10.080));
+        // Released, then pressed again a fifth of a second later.
+        assert!(fresh(true, true, 10.0, 10.200));
+    }
+
+    /// The whole path: one tap arrives as one press, and a switch that
+    /// bounces -- down, up, down again within a few milliseconds -- still
+    /// steps the menu once.
+    #[test]
+    fn a_tap_reported_four_times_is_one_press() {
+        use gizlet_device_input::{Button, Frame};
+        // A driver that reports the tap on four frames in a row: not four
+        // edges at all, since the button never came up.
+        let mut c = Controls::new();
+        let mut hits = 0;
+        for i in 0..4 {
+            let mut f = Frame::default();
+            f.presses[Button::Down as usize] = true;
+            c.ingest(10.0 + i as f64 * 0.033, 0.033, f);
+            hits += c.pressed(Pad::Down) as usize;
+        }
+        assert_eq!(hits, 1, "one tap, reported on four frames");
+
+        // A switch that bounces: four down/up cycles 10 ms apart.
+        let mut c = Controls::new();
+        let mut hits = 0;
+        for i in 0..4 {
+            let mut down = Frame::default();
+            down.mapped.buttons[Button::Down as usize] = true;
+            c.ingest(10.0 + i as f64 * 0.010, 0.010, down);
+            hits += c.pressed(Pad::Down) as usize;
+            c.ingest(10.005 + i as f64 * 0.010, 0.005, Frame::default());
+        }
+        assert_eq!(hits, 1, "a bouncing switch is one press");
+        assert_eq!(c.dupes(), 3, "the bounces are counted, not acted on");
+
+        // Once it has settled, the next real tap is a real tap.
+        c.ingest(10.30, 0.033, Frame::default());
+        let mut f = Frame::default();
+        f.mapped.buttons[Button::Down as usize] = true;
+        c.ingest(10.50, 0.033, f);
+        assert!(c.pressed(Pad::Down), "a later tap still counts");
     }
 }

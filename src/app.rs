@@ -1051,10 +1051,36 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::{Controls, Pad};
 
     fn app() -> App {
         let dir = std::env::temp_dir().join("neon-skies-app-tests");
         App::new(Save::in_dir(dir), Audio::silent())
+    }
+
+    /// A tap moves the menu one row, whatever the frame rate: a frame the
+    /// game catches up in several slices must not run the menu as often.
+    #[test]
+    fn a_tap_is_one_menu_step_at_every_frame_rate() {
+        for each in [1.0 / 25.0, 1.0 / 30.0, 1.0 / 40.0, 1.0 / 60.0] {
+            let mut a = app();
+            a.pose("title");
+            let n = a.title_items().len();
+            let start = a.cursor;
+            let mut c = Controls::new();
+            c.fake_press(Pad::Down);
+            // The main loop's catch-up, exactly as it runs on the device.
+            let cap = if each > 0.04 { 1 } else { 4 };
+            let (mut left, mut steps) = (each as f32, 0);
+            while left > 1e-4 && steps < cap {
+                let step = left.min(1.0 / 60.0);
+                c.slice(steps == 0);
+                a.update(step, &c);
+                left -= step;
+                steps += 1;
+            }
+            assert_eq!(a.cursor, (start + 1) % n, "at {:.0} fps", 1.0 / each);
+        }
     }
 
     /// A stage that was played must count towards the result, even when

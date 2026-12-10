@@ -210,6 +210,14 @@ fn title(app: &App, view: &View) {
     gfx::text(&shards, cx - 14.0, y, 13.0, rgb(art::CYAN), Align::Right);
     let best = format!("{}  {}", tr(app, text::BEST), app.save.best_score);
     gfx::text(&best, cx + 14.0, y, 13.0, rgb(art::YELLOW), Align::Left);
+    // Which build this is, in the corner: the one thing a player can read
+    // back when a fix seems not to have arrived.
+    gfx::text(&format!("v{}", version()), view.w - 8.0, view.h - 16.0, 10.0, rgb(art::DIM), Align::Right);
+}
+
+/// The version the package was built as.
+fn version() -> &'static str {
+    option_env!("GIZLET_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 // ---- Hangar ------------------------------------------------------------
@@ -722,6 +730,9 @@ fn settings(app: &App, view: &View, c: &Controls) {
     } else {
         format!("{} {}", tr(app, text::QUALITY), level)
     };
+    // A device that reports one press twice says so here, which is the number
+    // to ask for when a menu will not stay put.
+    let line = if c.dupes() > 0 { format!("{line} · {} {}", tr(app, text::DUPES), c.dupes()) } else { line };
     gfx::text(&line, cx, 308.0, 12.0, rgb(art::DIM), Align::Center);
     if app.confirm_reset {
         art::panel(cx - 160.0, 330.0, 320.0, 74.0, art::RED, 1.0);
