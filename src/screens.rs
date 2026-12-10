@@ -550,6 +550,12 @@ fn pause(app: &App, view: &View) {
     gfx::text_glow(tr(app, text::PAUSED), cx, 150.0, 30.0, rgb(0xFFFFFF), fade(rgb(art::MAGENTA), 0.9), Align::Center);
     art::button(cx - 110.0, 210.0, 220.0, 34.0, tr(app, text::RESUME), app.cursor == 0, art::CYAN, 15.0);
     art::button(cx - 110.0, 252.0, 220.0, 34.0, tr(app, text::QUIT_RUN), app.cursor == 1, art::RED, 15.0);
+    // The number a slow device can be judged by, without leaving the fight.
+    if app.fps > 0.0 {
+        let (sw, sh) = gfx::screen_size();
+        let line = format!("{:.0} fps · {:.0} ms · {sw}x{sh}", app.fps, 1000.0 / app.fps.max(1.0));
+        gfx::text(&line, cx, 302.0, 11.0, fade(rgb(art::DIM), 0.9), Align::Center);
+    }
 }
 
 // ---- Upgrades and loot -------------------------------------------------
