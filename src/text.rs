@@ -69,7 +69,7 @@ pub const SKIP: Text = Text::new("A 跳过", "A to skip");
 
 // ---- Menus -------------------------------------------------------------
 
-pub const TITLE_SUB: Text = Text::new("霓虹空战", "NEON SKIES");
+pub const TITLE_SUB: Text = Text::new("霓虹空战", "A NEON BULLET-HELL ROGUELITE");
 pub const START: Text = Text::new("开始游戏", "Start");
 pub const CONTINUE: Text = Text::new("继续", "Continue");
 pub const HANGAR: Text = Text::new("机库", "Hangar");

@@ -554,21 +554,21 @@ fn upgrade(app: &App, view: &View) {
     let cx = view.w / 2.0;
     gfx::text_glow(tr(app, text::PICK_UPGRADE), cx, 38.0, 24.0, rgb(0xFFFFFF), fade(rgb(art::CYAN), 0.9), Align::Center);
     let n = app.choices.len();
-    let (cw, ch, gap) = (168.0, 178.0, 14.0);
+    let (cw, ch, gap) = (168.0, 156.0, 14.0);
     let total = n as f32 * cw + n.saturating_sub(1) as f32 * gap;
     let x0 = cx - total / 2.0;
     for (i, id) in app.choices.iter().enumerate() {
         let Some(u) = data::upgrade_by_id(id) else { continue };
         let x = x0 + i as f32 * (cw + gap);
-        let y = 132.0;
+        let y = 146.0;
         let sel = app.cursor == i;
         art::panel(x, y, cw, ch, if sel { art::YELLOW } else { art::EDGE }, 1.0);
         gfx::text(u.name.get(app.lang), x + cw / 2.0, y + 14.0, 16.0, rgb(if sel { 0xFFFFFF } else { art::TEXT }), Align::Center);
-        gfx::text_wrapped(u.desc.get(app.lang), x + 14.0, y + 50.0, cw - 28.0, 13.0, 19.0, rgb(art::DIM), Align::Center);
+        gfx::text_wrapped(u.desc.get(app.lang), x + 14.0, y + 48.0, cw - 28.0, 13.0, 19.0, rgb(art::DIM), Align::Center);
         let level = app.run.as_ref().map_or(0, |r| r.upgrade_level(u.id));
         let pw = u.max as f32 * 9.0;
-        art::pips(x + cw / 2.0 - pw / 2.0, y + ch - 36.0, level as i32, u.max as i32, art::YELLOW, 7.0, 2.0);
-        gfx::text(&format!("{}/{}", level, u.max), x + cw / 2.0, y + ch - 22.0, 11.0, rgb(art::DIM), Align::Center);
+        art::pips(x + cw / 2.0 - pw / 2.0, y + ch - 40.0, level as i32, u.max as i32, art::YELLOW, 7.0, 2.0);
+        gfx::text(&format!("{}/{}", level, u.max), x + cw / 2.0, y + ch - 26.0, 11.0, rgb(art::DIM), Align::Center);
     }
 }
 

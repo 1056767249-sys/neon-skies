@@ -108,24 +108,27 @@ fn icon(view: &View, time: f32) {
     stars(view, 70, 3);
     rays(view, cx, cy, 22, art::MAGENTA, 0.05);
 
-    // Three orbit rings, the outer one broken, so the emblem turns.
+    // Three orbit rings, the outer one broken, so the emblem turns. They sit
+    // tight around the fighter: at 64 pixels the card shows an emblem, not a
+    // picture, so the rings have to fall inside the label window.
     gfx::additive(|| {
-        gfx::glow(cx, cy, r * 1.1, fade(rgb(art::VIOLET), 0.2));
-        gfx::ring(cx, cy, r * 0.62, r * 0.63, 0.0, 360.0, fade(rgb(art::CYAN), 0.4));
-        gfx::ring(cx, cy, r * 0.76, r * 0.77, 0.0, 360.0, fade(rgb(art::VIOLET), 0.28));
+        gfx::glow(cx, cy, r * 1.1, fade(rgb(art::VIOLET), 0.24));
+        gfx::ring(cx, cy, r * 0.44, r * 0.448, 0.0, 360.0, fade(rgb(art::CYAN), 0.5));
+        gfx::ring(cx, cy, r * 0.56, r * 0.568, 0.0, 360.0, fade(rgb(art::VIOLET), 0.36));
         for k in 0..2 {
             let a = k as f32 * 180.0 + time * 12.0;
-            gfx::ring(cx, cy, r * 0.9, r * 0.905, a, a + 96.0, fade(rgb(art::MAGENTA), 0.55));
-            gfx::ring(cx, cy, r * 0.9, r * 0.905, a + 180.0, a + 216.0, fade(rgb(art::CYAN), 0.4));
+            gfx::ring(cx, cy, r * 0.68, r * 0.685, a, a + 96.0, fade(rgb(art::MAGENTA), 0.7));
+            gfx::ring(cx, cy, r * 0.68, r * 0.685, a + 180.0, a + 216.0, fade(rgb(art::CYAN), 0.5));
         }
         // The heat under the fighter.
-        gfx::glow(cx, cy + r * 0.3, r * 0.55, fade(rgb(0xFF4FD8), 0.22));
+        gfx::glow(cx, cy + r * 0.1, r * 0.4, fade(rgb(0xFF4FD8), 0.3));
     });
 
-    // The fighter, nose up, big enough to read at 64 pixels.
+    // The fighter, nose up, filling half the square so it survives the
+    // drop to a 64 pixel card.
     let ship = &data::SHIPS[0];
     let thrust = 0.75 + 0.25 * (time * 9.0).sin();
-    art::ship(ship, cx, cy - r * 0.04, r * 0.0125, thrust, 0.0);
+    art::ship(ship, cx, cy - r * 0.02, r * 0.022, thrust, 0.0);
 }
 
 // ---- Cover --------------------------------------------------------------
