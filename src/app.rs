@@ -1,0 +1,1020 @@
+//! The game's state machine: which screen is showing, what the buttons do
+//! on it, and how a run moves from stage to stage. Drawing lives in
+//! `screens`; this file only decides what happens.
+
+use crate::art::{self, Backdrop};
+use crate::audio::{Audio, Sfx, Track};
+use crate::data::{self, Owned};
+use crate::fx::Fx;
+use crate::game::{Battle, Event, Fit, Phase, Run, SideKind};
+use crate::gfx::rgb;
+use crate::input::{Controls, Pad};
+use crate::levels::{self, Kind, Sector};
+use crate::rng::Rng;
+use crate::save::Save;
+use crate::text::{self, Lang, Text};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    /// The opening cutscene.
+    Cutscene,
+    Title,
+    /// Fighters and talents.
+    Hangar,
+    /// The sector map, where a run is launched.
+    Map,
+    Battle,
+    /// Three upgrades to pick from after a stage.
+    Upgrade,
+    /// A module that dropped, to fit or to leave.
+    Loot,
+    /// The end of a run.
+    Result,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Outcome {
+    Victory,
+    Defeat,
+    Retreat,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TitleItem {
+    Continue,
+    Start,
+    Hangar,
+    Endless,
+    Settings,
+}
+
+impl TitleItem {
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            TitleItem::Continue => text::CONTINUE.get(lang),
+            TitleItem::Start => text::START.get(lang),
+            TitleItem::Hangar => text::HANGAR.get(lang),
+            TitleItem::Endless => text::ENDLESS.get(lang),
+            TitleItem::Settings => text::SETTINGS.get(lang),
+        }
+    }
+
+    pub fn accent(self) -> u32 {
+        match self {
+            TitleItem::Continue => art::GREEN,
+            TitleItem::Start => art::CYAN,
+            TitleItem::Hangar => art::MAGENTA,
+            TitleItem::Endless => art::ORANGE,
+            TitleItem::Settings => art::VIOLET,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SettingsItem {
+    Language,
+    Music,
+    Sfx,
+    Shake,
+    Reset,
+    Back,
+}
+
+impl SettingsItem {
+    pub const ALL: [SettingsItem; 6] = [
+        SettingsItem::Language,
+        SettingsItem::Music,
+        SettingsItem::Sfx,
+        SettingsItem::Shake,
+        SettingsItem::Reset,
+        SettingsItem::Back,
+    ];
+}
+
+/// How a run ended, and what it earned.
+pub struct Result {
+    pub outcome: Outcome,
+    pub score: u32,
+    pub shards: u32,
+    pub stage: u32,
+    pub wave: u32,
+    pub kills: u32,
+    pub time: f32,
+    pub new_best: bool,
+    pub unlocked: Vec<&'static str>,
+}
+
+/// How long each line of the cutscene stays up.
+const CUT_LINE: f32 = 4.2;
+/// Seconds the wreck stays on screen before the result appears.
+const DOWN_TIME: f32 = 1.9;
+
+pub struct App {
+    pub save: Save,
+    pub lang: Lang,
+    pub screen: Screen,
+    /// Seconds since the game started, for animation.
+    pub time: f32,
+    pub backdrop: Backdrop,
+    pub fx: Fx,
+    pub audio: Audio,
+    /// The stage being fought, if any.
+    pub battle: Option<Battle>,
+    /// The run in progress, if any.
+    pub run: Option<Run>,
+    pub paused: bool,
+    /// Which row or button has the focus on the current screen.
+    pub cursor: usize,
+    /// Seconds into the cutscene.
+    pub cut: f32,
+    /// The upgrades on offer.
+    pub choices: Vec<&'static str>,
+    /// Modules waiting for a decision.
+    pub loot: Vec<Owned>,
+    /// What the last decision did, shown on the loot screen.
+    pub last_fit: Option<Fit>,
+    pub result: Option<Result>,
+    /// A short message for the player, and how long it has left.
+    pub note: Option<(String, f32)>,
+    /// Waiting for the player to confirm erasing the save.
+    pub confirm_reset: bool,
+    /// The next stage is a rift room rather than a campaign stage.
+    pub rift: bool,
+    /// Fighters unlocked by a boss during this run.
+    pub unlocked: Vec<&'static str>,
+    /// Which fighter the hangar is showing.
+    pub hangar_ship: usize,
+    /// How long the player has been down.
+    pub down_time: f32,
+    /// The seed every stage of this run is built from.
+    pub seed: u64,
+}
+
+impl App {
+    pub fn new(save: Save, audio: Audio) -> App {
+        let lang = save.language();
+        let mut fx = Fx::default();
+        fx.shake_enabled = save.shake;
+        let mut app = App {
+            screen: if save.seen_intro { Screen::Title } else { Screen::Cutscene },
+            save,
+            lang,
+            time: 0.0,
+            backdrop: Backdrop::new(),
+            fx,
+            audio,
+            battle: None,
+            run: None,
+            paused: false,
+            cursor: 0,
+            cut: 0.0,
+            choices: Vec::new(),
+            loot: Vec::new(),
+            last_fit: None,
+            result: None,
+            note: None,
+            confirm_reset: false,
+            rift: false,
+            unlocked: Vec::new(),
+            hangar_ship: 0,
+            down_time: 0.0,
+            seed: 0x5EED_1234_ABCD_0001,
+        };
+        app.audio.music_volume = app.save.music;
+        app.audio.sfx_volume = app.save.sfx;
+        app.hangar_ship = data::SHIPS.iter().position(|s| s.id == app.save.ship).unwrap_or(0);
+        app.audio.music(Track::Menu);
+        app
+    }
+
+    /// The sector the backdrop is tinted for.
+    pub fn sector(&self) -> Sector {
+        if let Some(b) = &self.battle {
+            return b.stage.sector;
+        }
+        if let Some(r) = &self.run {
+            return Sector::of(r.stage.max(1));
+        }
+        Sector::of(self.next_stage())
+    }
+
+    /// The stage a campaign run would start at: the checkpoint's sector.
+    pub fn next_stage(&self) -> u32 {
+        match self.save.checkpoint {
+            0 => 1,
+            s => (s * levels::SECTOR_LEN + 1).min(levels::FINAL_STAGE),
+        }
+    }
+
+    pub fn title_items(&self) -> Vec<TitleItem> {
+        let mut items = Vec::new();
+        if self.save.checkpoint > 0 {
+            items.push(TitleItem::Continue);
+        }
+        items.push(TitleItem::Start);
+        items.push(TitleItem::Hangar);
+        if self.save.core_broken {
+            items.push(TitleItem::Endless);
+        }
+        items.push(TitleItem::Settings);
+        items
+    }
+
+    pub fn say(&mut self, text: Text) {
+        self.note = Some((text.get(self.lang).to_string(), 2.4));
+    }
+
+    pub fn go(&mut self, screen: Screen) {
+        self.screen = screen;
+        self.cursor = 0;
+        self.confirm_reset = false;
+        if screen != Screen::Battle {
+            self.audio.music(Track::Menu);
+        }
+    }
+
+    // ---- The frame ------------------------------------------------------
+
+    pub fn update(&mut self, dt: f32, c: &Controls) {
+        self.time += dt;
+        self.fx.update(dt);
+        self.audio.update(dt);
+        self.audio.music_volume = self.save.music;
+        self.audio.sfx_volume = self.save.sfx;
+        self.fx.shake_enabled = self.save.shake;
+        if let Some((_, left)) = self.note.as_mut() {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.note = None;
+            }
+        }
+        let speed = if self.screen == Screen::Battle { 90.0 } else { 26.0 };
+        self.backdrop.update(dt, speed);
+        match self.screen {
+            Screen::Cutscene => self.update_cutscene(dt, c),
+            Screen::Title => self.update_title(c),
+            Screen::Hangar => self.update_hangar(c),
+            Screen::Map => self.update_map(c),
+            Screen::Battle => self.update_battle(dt, c),
+            Screen::Upgrade => self.update_upgrade(c),
+            Screen::Loot => self.update_loot(c),
+            Screen::Result => self.update_result(c),
+            Screen::Settings => self.update_settings(c),
+        }
+    }
+
+    // ---- Cutscene -------------------------------------------------------
+
+    fn update_cutscene(&mut self, dt: f32, c: &Controls) {
+        self.cut += dt;
+        let end = CUT_LINE * 3.0;
+        if self.cut >= end || c.pressed(Pad::A) || c.pressed(Pad::Start) || c.pressed(Pad::B) {
+            self.save.seen_intro = true;
+            self.save.store();
+            self.audio.play(Sfx::UiOk);
+            self.go(Screen::Title);
+        }
+    }
+
+    // ---- Title ----------------------------------------------------------
+
+    fn update_title(&mut self, c: &Controls) {
+        let items = self.title_items();
+        let n = items.len();
+        if n == 0 {
+            return;
+        }
+        if c.nav(Pad::Up) {
+            self.cursor = (self.cursor + n - 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.nav(Pad::Down) {
+            self.cursor = (self.cursor + 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.pressed(Pad::A) {
+            self.audio.play(Sfx::UiOk);
+            match items[self.cursor.min(n - 1)] {
+                TitleItem::Continue => {
+                    self.start_run(false, self.next_stage());
+                }
+                TitleItem::Start => self.start_run(false, 1),
+                TitleItem::Hangar => self.go(Screen::Hangar),
+                TitleItem::Endless => self.start_run(true, 1),
+                TitleItem::Settings => self.go(Screen::Settings),
+            }
+        }
+    }
+
+    // ---- Hangar ---------------------------------------------------------
+
+    fn update_hangar(&mut self, c: &Controls) {
+        let rows = data::TALENTS.len() + 1;
+        if c.nav(Pad::Up) {
+            self.cursor = (self.cursor + rows - 1) % rows;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.nav(Pad::Down) {
+            self.cursor = (self.cursor + 1) % rows;
+            self.audio.play(Sfx::UiMove);
+        }
+        if self.cursor == 0 {
+            if c.nav(Pad::Left) {
+                self.hangar_ship = (self.hangar_ship + data::SHIPS.len() - 1) % data::SHIPS.len();
+                self.audio.play(Sfx::UiMove);
+            }
+            if c.nav(Pad::Right) {
+                self.hangar_ship = (self.hangar_ship + 1) % data::SHIPS.len();
+                self.audio.play(Sfx::UiMove);
+            }
+            if c.pressed(Pad::A) {
+                let ship = &data::SHIPS[self.hangar_ship];
+                if self.save.owns(ship.id) {
+                    self.save.ship = ship.id.to_string();
+                    self.save.store();
+                    self.audio.play(Sfx::UiOk);
+                } else if ship.price > 0 && self.save.buy_ship(ship.id) {
+                    self.save.ship = ship.id.to_string();
+                    self.save.store();
+                    self.audio.play(Sfx::Upgrade);
+                } else {
+                    self.audio.play(Sfx::UiError);
+                    self.say(if ship.price > 0 { text::NOT_ENOUGH } else { text::SHIP_LOCKED });
+                }
+            }
+        } else if c.pressed(Pad::A) {
+            let talent = &data::TALENTS[self.cursor - 1];
+            let level = self.save.talent_level(talent.id);
+            if self.save.buy_talent(talent.id) {
+                self.save.store();
+                self.audio.play(Sfx::Upgrade);
+            } else {
+                self.audio.play(Sfx::UiError);
+                self.say(if level >= talent.max { text::MAXED } else { text::NOT_ENOUGH });
+            }
+        }
+        if c.pressed(Pad::B) {
+            self.audio.play(Sfx::UiBack);
+            self.go(Screen::Title);
+        }
+    }
+
+    // ---- Map ------------------------------------------------------------
+
+    fn update_map(&mut self, c: &Controls) {
+        if c.nav(Pad::Up) || c.nav(Pad::Down) || c.nav(Pad::Left) || c.nav(Pad::Right) {
+            self.cursor = 1 - self.cursor.min(1);
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.pressed(Pad::A) {
+            let rift = self.cursor == 1;
+            let stage = self.next_stage();
+            self.rift = rift;
+            if rift {
+                self.audio.play(Sfx::RiftEnter);
+            }
+            self.start_run(false, stage);
+        }
+        if c.pressed(Pad::B) {
+            self.audio.play(Sfx::UiBack);
+            self.go(Screen::Title);
+        }
+    }
+
+    // ---- A run ----------------------------------------------------------
+
+    /// Starts a run at `stage`, or at wave 1 of the endless mode.
+    fn start_run(&mut self, endless: bool, stage: u32) {
+        let ship = self.save.flying();
+        let mut run = Run::new(self.seed, ship, self.save.talents.clone());
+        run.endless = endless;
+        if endless {
+            run.wave = 1;
+        } else {
+            run.stage = stage.clamp(1, levels::FINAL_STAGE);
+        }
+        self.run = Some(run);
+        self.battle = None;
+        self.loot.clear();
+        self.choices.clear();
+        self.unlocked.clear();
+        self.start_stage();
+    }
+
+    /// Builds the next stage and puts the player into it.
+    fn start_stage(&mut self) {
+        let Some(run) = self.run.as_ref() else { return };
+        let stage = if run.endless {
+            levels::endless_wave(run.wave, run.seed)
+        } else if self.rift {
+            levels::rift_stage(Sector::of(run.stage), run.seed, Sector::of(run.stage).number() - 1)
+        } else {
+            levels::campaign_stage(run.stage, run.seed)
+        };
+        let carry = self.battle.as_ref().map(|b| b.vitals());
+        let battle = Battle::with_vitals(run.clone(), stage, carry);
+        self.battle = Some(battle);
+        self.fx.clear();
+        self.paused = false;
+        self.down_time = 0.0;
+        self.screen = Screen::Battle;
+        self.audio.play(Sfx::Launch);
+        self.music_for_stage();
+    }
+
+    fn music_for_stage(&mut self) {
+        let Some(b) = self.battle.as_ref() else { return };
+        let track = if b.run.endless {
+            Track::Endless
+        } else if matches!(b.stage.kind, Kind::Boss | Kind::Final) {
+            Track::Boss
+        } else {
+            Track::Battle(b.stage.sector as u32)
+        };
+        self.audio.music(track);
+    }
+
+    fn update_battle(&mut self, dt: f32, c: &Controls) {
+        if c.pressed(Pad::Start) {
+            self.paused = !self.paused;
+            self.cursor = 0;
+            self.audio.play(Sfx::UiMove);
+        }
+        if self.paused {
+            if c.nav(Pad::Up) || c.nav(Pad::Down) {
+                self.cursor = 1 - self.cursor.min(1);
+                self.audio.play(Sfx::UiMove);
+            }
+            if c.pressed(Pad::B) {
+                self.paused = false;
+                self.audio.play(Sfx::UiBack);
+            } else if c.pressed(Pad::A) {
+                if self.cursor == 0 {
+                    self.paused = false;
+                    self.audio.play(Sfx::UiOk);
+                } else {
+                    self.audio.play(Sfx::UiBack);
+                    self.end_run(Outcome::Retreat);
+                }
+            }
+            return;
+        }
+
+        let finished = {
+            let Some(b) = self.battle.as_mut() else { return };
+            b.update(dt, c.movement(), c.down(Pad::A), c.pressed(Pad::B));
+            b.finished()
+        };
+        self.react();
+
+        let down = self.battle.as_ref().is_some_and(|b| b.phase == Phase::Down);
+        if down {
+            self.down_time += dt;
+            if self.down_time >= DOWN_TIME {
+                self.end_run(Outcome::Defeat);
+            }
+            return;
+        }
+        if finished {
+            self.finish_stage();
+        }
+    }
+
+    /// Turns what happened in the battle into sparks, shake and sound.
+    fn react(&mut self) {
+        let (events, px, py, ship_color) = {
+            let Some(b) = self.battle.as_mut() else { return };
+            (std::mem::take(&mut b.events), b.player.x, b.player.y, b.run.ship.color)
+        };
+        for e in events {
+            match e {
+                Event::Fired(g) => self.audio.play(Sfx::Gun(g)),
+                Event::SideFired(k) => self.audio.play(match k {
+                    SideKind::Wingman => Sfx::SideWingman,
+                    SideKind::Mine => Sfx::SideMine,
+                    SideKind::Missile => Sfx::SideMissile,
+                    SideKind::Drone => Sfx::SideDrone,
+                    SideKind::Pulse => Sfx::SidePulse,
+                }),
+                Event::EnemyFired(p, x, y) => {
+                    self.audio.play(Sfx::Pattern(p));
+                    self.fx.spark(x, y, rgb(art::MAGENTA), 3, 40.0);
+                }
+                Event::Hit(x, y) => {
+                    self.audio.play(Sfx::Hit);
+                    self.fx.spark(x, y, rgb(art::CYAN), 4, 70.0);
+                }
+                Event::Crit(x, y) => {
+                    self.audio.play(Sfx::Crit);
+                    self.fx.streaks(x, y, rgb(art::YELLOW), 6, 120.0);
+                    self.fx.floater(x, y - 8.0, "CRIT", rgb(art::YELLOW), 11.0);
+                }
+                Event::Killed(k, x, y) => {
+                    self.audio.play(Sfx::Kill(k));
+                    let c = rgb(art::enemy_color(k));
+                    self.fx.spark(x, y, c, 14, 150.0);
+                    self.fx.debris(x, y, c, 6, 90.0);
+                    self.fx.shock(x, y, k.radius() * 2.4, c, 0.35);
+                }
+                Event::BossPhase(_) => {
+                    self.audio.play(Sfx::BossPhase);
+                    self.fx.shake(5.0, 0.5);
+                    self.fx.flash_now(rgb(art::RED), 0.5);
+                }
+                Event::BossDown(x, y) => {
+                    self.audio.play(Sfx::BossDown);
+                    self.fx.shake(9.0, 1.0);
+                    self.fx.flash_now(rgb(0xFFFFFF), 1.0);
+                    self.fx.spark(x, y, rgb(art::YELLOW), 40, 260.0);
+                    self.fx.debris(x, y, rgb(art::MAGENTA), 24, 180.0);
+                    self.fx.shock(x, y, 180.0, rgb(art::MAGENTA), 0.9);
+                }
+                Event::ShieldHit => {
+                    self.audio.play(Sfx::ShieldHit);
+                    self.fx.shock(px, py, 34.0, rgb(art::CYAN), 0.3);
+                    self.fx.shake(3.0, 0.25);
+                }
+                Event::ShieldBreak => {
+                    self.audio.play(Sfx::ShieldBreak);
+                    self.fx.streaks(px, py, rgb(art::CYAN), 16, 200.0);
+                    self.fx.shake(5.0, 0.35);
+                }
+                Event::HullHit => {
+                    self.audio.play(Sfx::HullHit);
+                    self.fx.spark(px, py, rgb(art::RED), 16, 160.0);
+                    self.fx.debris(px, py, rgb(ship_color), 6, 110.0);
+                    self.fx.shake(6.0, 0.4);
+                    self.fx.flash_now(rgb(art::RED), 0.35);
+                }
+                Event::Down => {
+                    self.audio.play(Sfx::Down);
+                    self.fx.spark(px, py, rgb(ship_color), 40, 240.0);
+                    self.fx.debris(px, py, rgb(ship_color), 20, 170.0);
+                    self.fx.shock(px, py, 140.0, rgb(art::ORANGE), 0.8);
+                    self.fx.shake(10.0, 0.9);
+                }
+                Event::Revived => {
+                    self.audio.play(Sfx::Revived);
+                    self.fx.shock(px, py, 160.0, rgb(art::GREEN), 0.7);
+                    self.fx.flash_now(rgb(art::GREEN), 0.5);
+                }
+                Event::Bomb => {
+                    self.audio.play(Sfx::Bomb);
+                    self.fx.shock(px, py, 190.0, rgb(art::YELLOW), 0.6);
+                    self.fx.flash_now(rgb(art::YELLOW), 0.6);
+                    self.fx.shake(6.0, 0.4);
+                }
+                Event::Shard(x, y) => {
+                    self.audio.play(Sfx::Shard);
+                    self.fx.motes(x, y, rgb(art::CYAN), 3);
+                }
+                Event::Module(m, x, y) => {
+                    self.audio.play(Sfx::Module(m.rarity));
+                    self.fx.motes(x, y, art::rarity_color(m.rarity), 10);
+                    self.fx.shock(x, y, 40.0, art::rarity_color(m.rarity), 0.4);
+                }
+                Event::Repair => {
+                    self.audio.play(Sfx::Upgrade);
+                    self.fx.motes(px, py, rgb(art::GREEN), 8);
+                }
+                Event::BombUp => {
+                    self.audio.play(Sfx::Upgrade);
+                    self.fx.motes(px, py, rgb(art::ORANGE), 8);
+                }
+                Event::Graze => {
+                    self.audio.play(Sfx::Graze);
+                    self.fx.spark(px, py, rgb(0xFFFFFF), 2, 60.0);
+                }
+                Event::Combo(n) => {
+                    self.audio.play(Sfx::Combo);
+                    self.fx.floater(px, py - 26.0, &format!("{n} COMBO"), rgb(art::YELLOW), 12.0);
+                }
+                Event::WaveIn => self.audio.play(Sfx::WaveIn),
+                Event::StageClear => self.audio.play(Sfx::StageClear),
+                Event::Warning => self.audio.play(Sfx::Warning),
+                Event::TimeUp => self.audio.play(Sfx::TimeUp),
+                Event::ComboLost => self.audio.play(Sfx::ComboLost),
+            }
+        }
+    }
+
+    /// The stage is over: bank what is on the field, move the run on, and
+    /// either end the run or offer what was earned.
+    fn finish_stage(&mut self) {
+        let Some(mut battle) = self.battle.take() else { return };
+        battle.sweep();
+        let mut run = battle.run;
+        let kind = battle.stage.kind;
+        self.loot = std::mem::take(&mut battle.loot);
+        self.last_fit = None;
+
+        let mut victory = false;
+        if run.endless {
+            run.wave += 1;
+        } else if self.rift {
+            self.rift = false;
+        } else {
+            self.save.cleared = self.save.cleared.max(run.stage);
+            if matches!(kind, Kind::Boss | Kind::Final) {
+                let unlocked = self.save.clear_sector(Sector::of(run.stage).number());
+                if !unlocked.is_empty() {
+                    self.unlocked = unlocked;
+                }
+                if kind == Kind::Final {
+                    self.save.core_broken = true;
+                    victory = true;
+                }
+                self.save.store();
+                if self.save.failed {
+                    self.say(text::SAVE_FAILED);
+                }
+            }
+            if !victory {
+                run.stage += 1;
+            }
+        }
+        self.run = Some(run);
+        if victory {
+            self.end_run(Outcome::Victory);
+            return;
+        }
+        if !self.loot.is_empty() {
+            self.cursor = 0;
+            self.screen = Screen::Loot;
+            return;
+        }
+        self.offer_upgrades();
+    }
+
+    fn offer_upgrades(&mut self) {
+        let Some(run) = self.run.as_ref() else { return };
+        let mut rng = Rng::for_stage(run.seed, 7000 + run.stage + run.wave);
+        let choices = run.upgrade_choices(&mut rng);
+        if choices.is_empty() {
+            self.start_stage();
+            return;
+        }
+        self.choices = choices;
+        self.cursor = 0;
+        self.screen = Screen::Upgrade;
+    }
+
+    fn update_upgrade(&mut self, c: &Controls) {
+        let n = self.choices.len();
+        if n == 0 {
+            self.start_stage();
+            return;
+        }
+        if c.nav(Pad::Left) || c.nav(Pad::Up) {
+            self.cursor = (self.cursor + n - 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.nav(Pad::Right) || c.nav(Pad::Down) {
+            self.cursor = (self.cursor + 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.pressed(Pad::A) {
+            let id = self.choices[self.cursor.min(n - 1)];
+            if let Some(run) = self.run.as_mut() {
+                run.take_upgrade(id);
+            }
+            self.audio.play(Sfx::Upgrade);
+            self.choices.clear();
+            self.start_stage();
+        }
+    }
+
+    fn update_loot(&mut self, c: &Controls) {
+        let Some(found) = self.loot.first().copied() else {
+            self.offer_upgrades();
+            return;
+        };
+        if c.nav(Pad::Left) || c.nav(Pad::Right) || c.nav(Pad::Up) || c.nav(Pad::Down) {
+            self.cursor = 1 - self.cursor.min(1);
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.pressed(Pad::A) || c.pressed(Pad::B) {
+            let fit = if c.pressed(Pad::A) {
+                let fit = self.run.as_mut().map(|r| r.fit(found)).unwrap_or(Fit::Maxed);
+                self.audio.play(Sfx::Module(found.rarity));
+                fit
+            } else {
+                self.audio.play(Sfx::UiBack);
+                Fit::Maxed
+            };
+            self.last_fit = Some(fit);
+            self.loot.remove(0);
+            self.cursor = 0;
+            if self.loot.is_empty() {
+                self.offer_upgrades();
+            }
+        }
+    }
+
+    fn end_run(&mut self, outcome: Outcome) {
+        // While a stage is being played the battle owns the run, so take it
+        // back first: a defeat or a retreat must still bank what the stage
+        // earned, not what the run held when the stage began.
+        if let Some(b) = self.battle.take() {
+            self.run = Some(b.run);
+        }
+        let Some(run) = self.run.take() else { return };
+        let best = self.save.best_score;
+        let wave = if run.endless { run.wave } else { 0 };
+        self.save.finish_run(run.score, run.shards, wave);
+        self.save.playtime += run.time as u64;
+        self.save.store();
+        if self.save.failed {
+            self.say(text::SAVE_FAILED);
+        }
+        self.result = Some(Result {
+            outcome,
+            score: run.score,
+            shards: run.shards,
+            stage: run.stage,
+            wave: run.wave,
+            kills: run.kills,
+            time: run.time,
+            new_best: run.score > best,
+            unlocked: std::mem::take(&mut self.unlocked),
+        });
+        self.battle = None;
+        self.loot.clear();
+        self.choices.clear();
+        self.paused = false;
+        self.rift = false;
+        self.fx.clear();
+        self.screen = Screen::Result;
+        self.audio.music(Track::Menu);
+    }
+
+    fn update_result(&mut self, c: &Controls) {
+        if c.pressed(Pad::A) || c.pressed(Pad::B) || c.pressed(Pad::Start) {
+            self.audio.play(Sfx::UiOk);
+            self.go(Screen::Title);
+        }
+    }
+
+    // ---- Settings -------------------------------------------------------
+
+    fn update_settings(&mut self, c: &Controls) {
+        let n = SettingsItem::ALL.len();
+        if self.confirm_reset {
+            if c.pressed(Pad::A) {
+                self.save.reset_progress();
+                self.save.store();
+                self.hangar_ship = 0;
+                self.confirm_reset = false;
+                self.audio.play(Sfx::UiOk);
+                self.say(text::RESET_DONE);
+            } else if c.pressed(Pad::B) {
+                self.confirm_reset = false;
+                self.audio.play(Sfx::UiBack);
+            }
+            return;
+        }
+        if c.nav(Pad::Up) {
+            self.cursor = (self.cursor + n - 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.nav(Pad::Down) {
+            self.cursor = (self.cursor + 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        let step = if c.nav(Pad::Right) {
+            0.1
+        } else if c.nav(Pad::Left) {
+            -0.1
+        } else {
+            0.0
+        };
+        let item = SettingsItem::ALL[self.cursor.min(n - 1)];
+        match item {
+            SettingsItem::Language => {
+                if c.pressed(Pad::A) || step != 0.0 {
+                    self.lang = self.lang.toggled();
+                    self.save.lang = Some(self.lang);
+                    self.save.store();
+                    self.audio.play(Sfx::UiOk);
+                }
+            }
+            SettingsItem::Music => {
+                if step != 0.0 {
+                    self.save.music = (self.save.music + step).clamp(0.0, 1.0);
+                    self.save.store();
+                    self.audio.play(Sfx::UiMove);
+                }
+            }
+            SettingsItem::Sfx => {
+                if step != 0.0 {
+                    self.save.sfx = (self.save.sfx + step).clamp(0.0, 1.0);
+                    self.save.store();
+                    self.audio.play(Sfx::UiMove);
+                }
+            }
+            SettingsItem::Shake => {
+                if c.pressed(Pad::A) || step != 0.0 {
+                    self.save.shake = !self.save.shake;
+                    self.save.store();
+                    self.audio.play(Sfx::UiOk);
+                }
+            }
+            SettingsItem::Reset => {
+                if c.pressed(Pad::A) {
+                    self.confirm_reset = true;
+                    self.audio.play(Sfx::UiError);
+                }
+            }
+            SettingsItem::Back => {
+                if c.pressed(Pad::A) {
+                    self.audio.play(Sfx::UiBack);
+                    self.go(Screen::Title);
+                }
+            }
+        }
+        if c.pressed(Pad::B) {
+            self.audio.play(Sfx::UiBack);
+            self.go(Screen::Title);
+        }
+    }
+
+    // ---- Poses, for screenshots -----------------------------------------
+
+    /// Puts the game into a named scene with a plausible amount of play
+    /// behind it, so a screenshot shows what a player would really see.
+    pub fn pose(&mut self, scene: &str) {
+        self.save.seen_intro = true;
+        match scene {
+            "cutscene" => {
+                self.save.seen_intro = false;
+                self.screen = Screen::Cutscene;
+                self.cut = 5.0;
+            }
+            "title" => {
+                // A save with a checkpoint behind it, so the menu shows the
+                // continue entry a returning player gets.
+                self.save.checkpoint = 1;
+                self.save.cleared = 8;
+                self.save.shards = 640;
+                self.save.best_score = 18_450;
+                self.go(Screen::Title);
+            }
+            "hangar" => {
+                self.save.shards = 1280;
+                self.save.ships = data::SHIPS.iter().take(6).map(|s| s.id.to_string()).collect();
+                self.save.talents.insert("power".to_string(), 3);
+                self.save.talents.insert("armor".to_string(), 2);
+                self.save.talents.insert("greed".to_string(), 4);
+                self.hangar_ship = 3;
+                self.go(Screen::Hangar);
+            }
+            "map" => {
+                self.save.checkpoint = 1;
+                self.save.cleared = 8;
+                self.go(Screen::Map);
+            }
+            "settings" => self.go(Screen::Settings),
+            "upgrade" => {
+                self.start_run(false, 3);
+                self.finish_stage();
+            }
+            "loot" => {
+                self.start_run(false, 3);
+                if let Some(b) = self.battle.as_mut() {
+                    b.loot.push(Owned { id: "wingman", rarity: data::Rarity::Epic, level: 1 });
+                }
+                self.finish_stage();
+            }
+            "result" => {
+                self.start_run(false, 5);
+                self.simulate(20.0);
+                self.end_run(Outcome::Defeat);
+            }
+            "boss" => {
+                self.start_run(false, 8);
+                self.stock_modules();
+                self.simulate(16.0);
+            }
+            "combat" => {
+                self.start_run(false, 12);
+                self.stock_modules();
+                self.simulate(6.0);
+            }
+            "rift" => {
+                self.rift = true;
+                self.start_run(false, 9);
+                self.stock_modules();
+                self.simulate(7.0);
+            }
+            _ => self.go(Screen::Title),
+        }
+    }
+
+    /// Fills the four module slots and rebuilds the stage, so a posed
+    /// battle shows the HUD of a run that has been played for a while.
+    fn stock_modules(&mut self) {
+        let Some(run) = self.run.as_mut() else { return };
+        for (id, rarity, level) in [
+            ("splitter", data::Rarity::Rare, 2),
+            ("missile", data::Rarity::Epic, 1),
+            ("capacitor", data::Rarity::Common, 3),
+            ("thruster", data::Rarity::Legend, 1),
+        ] {
+            run.equip(Owned { id, rarity, level });
+        }
+        self.start_stage();
+    }
+
+    /// Plays the battle forward on its own, as a pilot who sweeps the field
+    /// and holds the trigger would.
+    fn simulate(&mut self, seconds: f32) {
+        let mut t = 0.0;
+        while t < seconds {
+            let Some(b) = self.battle.as_mut() else { break };
+            // Sweep wide, then settle towards the middle for the picture.
+            let calm = (1.0 - t / seconds).clamp(0.0, 1.0);
+            let target = 180.0 + 96.0 * (t * 0.7).sin() * calm;
+            let dx = target - b.player.x;
+            let dir = if dx > 6.0 {
+                1.0
+            } else if dx < -6.0 {
+                -1.0
+            } else {
+                0.0
+            };
+            let up = if b.player.y > 380.0 { -0.4 } else { 0.0 };
+            b.update(1.0 / 60.0, (dir, up), true, false);
+            // Keep the pilot alive for the picture, by mending rather than
+            // by invulnerability, which would blink the fighter out.
+            b.player.hull = b.stats.max_hull;
+            b.player.shield = b.stats.max_shield;
+            b.player.invuln = 0.0;
+            t += 1.0 / 60.0;
+        }
+        self.react();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let dir = std::env::temp_dir().join("neon-skies-app-tests");
+        App::new(Save::in_dir(dir), Audio::silent())
+    }
+
+    /// A stage that was played must count towards the result, even when
+    /// the run ends without clearing it.
+    #[test]
+    fn a_defeat_banks_what_the_stage_earned() {
+        let mut a = app();
+        a.pose("result");
+        let r = a.result.as_ref().expect("the run should have ended");
+        assert!(r.score > 0, "score was {}", r.score);
+        assert!(r.kills > 0, "kills were {}", r.kills);
+        assert!(r.time > 0.0, "time was {}", r.time);
+    }
+
+    /// Retreating from the pause menu banks the same as going down.
+    #[test]
+    fn a_retreat_banks_what_the_stage_earned() {
+        let mut a = app();
+        a.start_run(false, 5);
+        a.simulate(12.0);
+        let earned = a.battle.as_ref().map_or(0, |b| b.run.score);
+        a.end_run(Outcome::Retreat);
+        let r = a.result.as_ref().expect("the run should have ended");
+        assert_eq!(r.score, earned);
+        assert!(r.score > 0, "score was {}", r.score);
+    }
+
+    /// Every posed scene must land on the screen it is named for, with a
+    /// fighter on the field where the scene is a battle.
+    #[test]
+    fn every_posed_scene_is_ready_to_draw() {
+        for scene in ["cutscene", "title", "hangar", "map", "combat", "boss", "rift", "upgrade", "loot", "result", "settings"] {
+            let mut a = app();
+            a.pose(scene);
+            let expected = match scene {
+                "cutscene" => Screen::Cutscene,
+                "title" => Screen::Title,
+                "hangar" => Screen::Hangar,
+                "map" => Screen::Map,
+                "upgrade" => Screen::Upgrade,
+                "loot" => Screen::Loot,
+                "result" => Screen::Result,
+                "settings" => Screen::Settings,
+                _ => Screen::Battle,
+            };
+            assert_eq!(a.screen, expected, "scene {scene}");
+            if expected == Screen::Battle {
+                let b = a.battle.as_ref().unwrap_or_else(|| panic!("scene {scene} has no battle"));
+                assert!(b.player.alive, "scene {scene} has a dead pilot");
+                assert!(b.player.hull > 0, "scene {scene} has no hull");
+                assert!(!b.run.modules.iter().all(Option::is_none), "scene {scene} shows no modules");
+            }
+        }
+    }
+}

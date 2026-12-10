@@ -1,0 +1,565 @@
+//! Everything the game draws, as shapes: the fighters, the enemies, the
+//! bullets, the backgrounds and the panels. All of it is original and drawn
+//! in code, in a neon style: bright outlines over a dark field, with a soft
+//! glow behind the bright parts.
+
+use crate::data::{Gun, Rarity, Ship};
+use crate::gfx::{self, fade, mix, rgb, Align};
+use crate::levels::{Enemy, Pattern, Sector};
+use raylib_sys::Color;
+
+// ---- Palette -----------------------------------------------------------
+
+pub const BG: u32 = 0x07040F;
+pub const INK: u32 = 0x0C0A1A;
+pub const PANEL: u32 = 0x14102A;
+pub const EDGE: u32 = 0x3A2E6E;
+pub const TEXT: u32 = 0xE8E4FF;
+pub const DIM: u32 = 0x8A84B8;
+pub const CYAN: u32 = 0x35E0FF;
+pub const MAGENTA: u32 = 0xFF4FD8;
+pub const YELLOW: u32 = 0xFFE04A;
+pub const GREEN: u32 = 0x7CFF6B;
+pub const RED: u32 = 0xFF5A4A;
+pub const ORANGE: u32 = 0xFF8A3D;
+pub const VIOLET: u32 = 0x9D7BFF;
+
+pub fn rarity_color(r: Rarity) -> Color {
+    rgb(r.color())
+}
+
+// ---- Background --------------------------------------------------------
+
+/// A star that scrolls down the field.
+#[derive(Clone, Copy)]
+struct Star {
+    x: f32,
+    y: f32,
+    speed: f32,
+    size: f32,
+    tint: u32,
+}
+
+/// The scrolling backdrop: stars, a grid and a sector-tinted haze.
+pub struct Backdrop {
+    stars: Vec<Star>,
+    pub scroll: f32,
+}
+
+impl Backdrop {
+    pub fn new() -> Backdrop {
+        // A fixed pattern, so the sky looks the same on every launch.
+        let mut stars = Vec::with_capacity(70);
+        let mut seed = 0x9E37_79B9u32;
+        for _ in 0..70 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let a = (seed >> 8) as f32 / (1u32 << 24) as f32;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let b = (seed >> 8) as f32 / (1u32 << 24) as f32;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let c = (seed >> 8) as f32 / (1u32 << 24) as f32;
+            stars.push(Star {
+                x: a,
+                y: b,
+                speed: 0.25 + c * 0.75,
+                size: 0.6 + c * 1.2,
+                tint: if c > 0.7 { CYAN } else if c > 0.4 { MAGENTA } else { TEXT },
+            });
+        }
+        Backdrop { stars, scroll: 0.0 }
+    }
+
+    pub fn update(&mut self, dt: f32, speed: f32) {
+        self.scroll += dt * speed;
+    }
+
+    /// Draws the backdrop across the whole screen, then the field's grid.
+    pub fn draw(&self, view: &gfx::View, sector: Sector, flash: f32) {
+        let (top, bottom) = sector.sky();
+        let accent = sector.accent();
+        gfx::grad_v(0.0, 0.0, view.w, view.h, rgb(top), rgb(bottom));
+        // A soft band of the sector's colour behind the playfield.
+        gfx::additive(|| {
+            gfx::glow(view.fx + gfx::FIELD_W / 2.0, view.h * 0.42, 260.0, fade(rgb(accent), 0.10 + flash * 0.06));
+        });
+        for s in &self.stars {
+            let y = (s.y + self.scroll * s.speed * 0.12).fract() * view.h;
+            let x = s.x * view.w;
+            let twinkle = 0.55 + 0.45 * ((self.scroll * 2.0 + s.x * 40.0).sin());
+            gfx::circle(x, y, s.size, fade(rgb(s.tint), twinkle * 0.7));
+        }
+        // The field itself: a darker strip with a neon grid.
+        let fx = view.fx;
+        gfx::rect(fx, 0.0, gfx::FIELD_W, view.h, fade(rgb(INK), 0.55));
+        let grid = fade(rgb(accent), 0.10);
+        let step = 40.0;
+        let off = (self.scroll * 40.0).rem_euclid(step);
+        let mut y = -step + off;
+        while y < view.h {
+            gfx::line(fx, y, fx + gfx::FIELD_W, y, 1.0, grid);
+            y += step;
+        }
+        let mut x = fx;
+        while x <= fx + gfx::FIELD_W {
+            gfx::line(x, 0.0, x, view.h, 1.0, grid);
+            x += step;
+        }
+        gfx::line(fx, 0.0, fx, view.h, 2.0, fade(rgb(accent), 0.6));
+        gfx::line(fx + gfx::FIELD_W, 0.0, fx + gfx::FIELD_W, view.h, 2.0, fade(rgb(accent), 0.6));
+    }
+}
+
+// ---- Fighters ----------------------------------------------------------
+
+/// Draws a fighter at `(x, y)`, facing up, `scale` times its own size.
+pub fn ship(ship: &Ship, x: f32, y: f32, scale: f32, thrust: f32, hurt: f32) {
+    let c = rgb(ship.color);
+    let body = mix(rgb(0x10101E), c, 0.25);
+    let edge = mix(c, rgb(0xFFFFFF), hurt * 0.8);
+    gfx::transformed(x, y, 0.0, scale, scale, || {
+        // Engine flare.
+        if thrust > 0.0 {
+            gfx::additive(|| {
+                let f = 9.0 + 5.0 * thrust;
+                gfx::tri((-4.0, 11.0), (4.0, 11.0), (0.0, 11.0 + f), fade(rgb(YELLOW), 0.8));
+                gfx::tri((-2.5, 11.0), (2.5, 11.0), (0.0, 11.0 + f * 0.6), fade(rgb(0xFFFFFF), 0.9));
+            });
+        }
+        // The hull, as a pointed dart with swept wings.
+        let hull = [(0.0, -14.0), (6.0, 2.0), (11.0, 10.0), (4.0, 8.0), (0.0, 12.0), (-4.0, 8.0), (-11.0, 10.0), (-6.0, 2.0)];
+        gfx::poly_fill(&hull, body);
+        gfx::poly_line(&hull, 1.6, edge);
+        // Cockpit.
+        gfx::poly_fill(&[(0.0, -8.0), (2.6, -1.0), (0.0, 3.0), (-2.6, -1.0)], fade(rgb(0xFFFFFF), 0.85));
+        // Wing lights.
+        gfx::circle(-11.0, 10.0, 1.4, edge);
+        gfx::circle(11.0, 10.0, 1.4, edge);
+    });
+    // A glow under the hull, so the fighter reads against any background.
+    gfx::additive(|| gfx::glow(x, y, 26.0 * scale, fade(c, 0.22)));
+}
+
+/// A fighter seen from the side, for the hangar: larger and with more detail.
+pub fn ship_portrait(craft: &Ship, x: f32, y: f32, scale: f32, time: f32) {
+    let c = rgb(craft.color);
+    gfx::additive(|| {
+        gfx::glow(x, y, 70.0 * scale, fade(c, 0.20 + 0.06 * (time * 2.0).sin()));
+    });
+    ship(craft, x, y, scale, 0.6 + 0.4 * (time * 9.0).sin(), 0.0);
+}
+
+// ---- Enemies -----------------------------------------------------------
+
+/// The colour an enemy kind is drawn in.
+pub fn enemy_color(kind: Enemy) -> u32 {
+    match kind {
+        Enemy::Drone => RED,
+        Enemy::Weaver => ORANGE,
+        Enemy::Turret => VIOLET,
+        Enemy::Charger => YELLOW,
+        Enemy::Spinner => MAGENTA,
+        Enemy::Brute => 0xFF6B6B,
+        Enemy::Warden => CYAN,
+        Enemy::Splitter => GREEN,
+    }
+}
+
+/// Draws an enemy at `(x, y)`. Each kind has its own silhouette.
+pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool) {
+    let base = enemy_color(kind);
+    let c = mix(rgb(base), rgb(0xFFFFFF), flash);
+    let body = mix(rgb(0x14081E), rgb(base), 0.28);
+    let r = kind.radius();
+    if shielded {
+        gfx::ring(x, y, r + 5.0, r + 6.5, 0.0, 360.0, fade(rgb(CYAN), 0.7));
+    }
+    gfx::additive(|| gfx::glow(x, y, r * 2.2, fade(c, 0.18)));
+    match kind {
+        Enemy::Drone => {
+            let pts = [(x, y + r), (x + r * 0.8, y - r * 0.6), (x, y - r * 0.3), (x - r * 0.8, y - r * 0.6)];
+            gfx::poly_fill(&pts, body);
+            gfx::poly_line(&pts, 1.5, c);
+            gfx::circle(x, y + r * 0.1, 2.0, c);
+        }
+        Enemy::Weaver => {
+            gfx::transformed(x, y, (spin * 2.0).sin() * 18.0, 1.0, 1.0, || {
+                let pts = [(-r, 0.0), (0.0, -r * 0.8), (r, 0.0), (0.0, r * 0.8)];
+                gfx::poly_fill(&pts, body);
+                gfx::poly_line(&pts, 1.5, c);
+                gfx::line(-r * 0.5, 0.0, r * 0.5, 0.0, 1.2, c);
+            });
+        }
+        Enemy::Turret => {
+            gfx::transformed(x, y, spin.to_degrees() * 0.5, 1.0, 1.0, || {
+                let n = 6;
+                let mut pts = Vec::with_capacity(n);
+                for i in 0..n {
+                    let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                    pts.push((a.cos() * r, a.sin() * r));
+                }
+                gfx::poly_fill(&pts, body);
+                gfx::poly_line(&pts, 1.5, c);
+            });
+            gfx::circle(x, y, r * 0.35, c);
+        }
+        Enemy::Charger => {
+            let pts = [(x, y + r * 1.3), (x + r * 0.7, y - r * 0.5), (x, y - r * 0.2), (x - r * 0.7, y - r * 0.5)];
+            gfx::poly_fill(&pts, body);
+            gfx::poly_line(&pts, 1.5, c);
+            gfx::line(x, y - r * 0.2, x, y + r * 1.0, 1.2, c);
+        }
+        Enemy::Spinner => {
+            gfx::transformed(x, y, spin.to_degrees() * 3.0, 1.0, 1.0, || {
+                for i in 0..4 {
+                    let a = i as f32 / 4.0 * std::f32::consts::TAU;
+                    gfx::tri((0.0, 0.0), (a.cos() * r * 1.3, a.sin() * r * 1.3), ((a + 0.5).cos() * r * 0.5, (a + 0.5).sin() * r * 0.5), body);
+                    gfx::line(0.0, 0.0, a.cos() * r * 1.3, a.sin() * r * 1.3, 1.4, c);
+                }
+            });
+            gfx::circle(x, y, r * 0.3, c);
+        }
+        Enemy::Brute => {
+            let pts = [(x - r, y - r * 0.6), (x + r, y - r * 0.6), (x + r * 0.8, y + r * 0.7), (x - r * 0.8, y + r * 0.7)];
+            gfx::poly_fill(&pts, body);
+            gfx::poly_line(&pts, 2.0, c);
+            gfx::rect(x - r * 0.5, y - r * 0.2, r, r * 0.4, c);
+            gfx::circle(x - r * 0.55, y + r * 0.4, 2.2, c);
+            gfx::circle(x + r * 0.55, y + r * 0.4, 2.2, c);
+        }
+        Enemy::Warden => {
+            gfx::ring(x, y, r * 0.55, r * 0.8, 0.0, 360.0, c);
+            gfx::transformed(x, y, spin.to_degrees(), 1.0, 1.0, || {
+                let pts = [(0.0, -r), (r * 0.5, 0.0), (0.0, r), (-r * 0.5, 0.0)];
+                gfx::poly_fill(&pts, body);
+                gfx::poly_line(&pts, 1.4, c);
+            });
+        }
+        Enemy::Splitter => {
+            gfx::circle(x - r * 0.4, y, r * 0.6, body);
+            gfx::circle(x + r * 0.4, y, r * 0.6, body);
+            gfx::ring(x - r * 0.4, y, r * 0.5, r * 0.62, 0.0, 360.0, c);
+            gfx::ring(x + r * 0.4, y, r * 0.5, r * 0.62, 0.0, 360.0, c);
+        }
+    }
+}
+
+/// The boss: a large core with rotating arms.
+pub fn boss(x: f32, y: f32, radius: f32, spin: f32, flash: f32, phase: u32, accent: u32, time: f32) {
+    let c = mix(rgb(accent), rgb(0xFFFFFF), flash);
+    let body = mix(rgb(0x16082A), rgb(accent), 0.3);
+    gfx::additive(|| gfx::glow(x, y, radius * 3.0, fade(c, 0.20 + 0.05 * (time * 3.0).sin())));
+    let arms = 6 + phase * 2;
+    gfx::transformed(x, y, spin.to_degrees() * 40.0, 1.0, 1.0, || {
+        for i in 0..arms {
+            let a = i as f32 / arms as f32 * std::f32::consts::TAU;
+            let (ax, ay) = (a.cos() * radius * 1.5, a.sin() * radius * 1.5);
+            gfx::line(0.0, 0.0, ax, ay, 3.0, fade(c, 0.8));
+            gfx::circle(ax, ay, 4.5, c);
+        }
+    });
+    let n = 8;
+    let mut pts = Vec::with_capacity(n);
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU + spin;
+        pts.push((x + a.cos() * radius, y + a.sin() * radius));
+    }
+    gfx::poly_fill(&pts, body);
+    gfx::poly_line(&pts, 2.4, c);
+    gfx::ring(x, y, radius * 0.35, radius * 0.5, 0.0, 360.0, c);
+    gfx::circle(x, y, radius * 0.2, fade(rgb(0xFFFFFF), 0.9));
+}
+
+// ---- Bullets -----------------------------------------------------------
+
+/// A player shot. Each gun's shots look different, so the field reads at a
+/// glance.
+pub fn shot(gun: Gun, x: f32, y: f32, vx: f32, vy: f32, crit: bool, side: bool) {
+    let c = if crit { rgb(YELLOW) } else { rgb(CYAN) };
+    let angle = vy.atan2(vx);
+    if side {
+        gfx::circle(x, y, 3.2, fade(rgb(GREEN), 0.95));
+        gfx::circle(x, y, 1.6, rgb(0xFFFFFF));
+        return;
+    }
+    match gun {
+        Gun::Twin | Gun::Pierce | Gun::Needle => {
+            gfx::transformed(x, y, angle.to_degrees() + 90.0, 1.0, 1.0, || {
+                gfx::rect(-1.2, -7.0, 2.4, 14.0, c);
+                gfx::rect(-0.6, -7.0, 1.2, 14.0, fade(rgb(0xFFFFFF), 0.9));
+            });
+        }
+        Gun::Spread | Gun::Arc => {
+            gfx::circle(x, y, 3.4, c);
+            gfx::circle(x, y, 1.7, rgb(0xFFFFFF));
+        }
+        Gun::Cannon | Gun::Burst => {
+            gfx::additive(|| gfx::glow(x, y, 9.0, fade(rgb(ORANGE), 0.6)));
+            gfx::circle(x, y, 5.0, rgb(ORANGE));
+            gfx::circle(x, y, 2.6, rgb(0xFFFFFF));
+        }
+        Gun::Beam => {
+            gfx::rect(x - 2.0, y - 12.0, 4.0, 24.0, fade(c, 0.85));
+            gfx::rect(x - 0.8, y - 12.0, 1.6, 24.0, rgb(0xFFFFFF));
+        }
+        Gun::Seeker => {
+            gfx::transformed(x, y, angle.to_degrees() + 90.0, 1.0, 1.0, || {
+                let pts = [(0.0, -6.0), (3.5, 4.0), (0.0, 2.0), (-3.5, 4.0)];
+                gfx::poly_fill(&pts, rgb(MAGENTA));
+                gfx::poly_line(&pts, 1.0, rgb(0xFFFFFF));
+            });
+        }
+        Gun::Ring => {
+            gfx::ring(x, y, 3.0, 4.6, 0.0, 360.0, c);
+            gfx::circle(x, y, 1.4, rgb(0xFFFFFF));
+        }
+    }
+}
+
+/// An enemy bullet. The kind decides the colour and shape, so the player
+/// can tell a slow orb from a fast needle.
+pub fn bullet(kind: crate::game::BulletKind, x: f32, y: f32, radius: f32, age: f32) {
+    use crate::game::BulletKind as B;
+    let (core, edge) = match kind {
+        B::Orb => (rgb(0xFF7BF0), rgb(MAGENTA)),
+        B::Needle => (rgb(0xFFFFFF), rgb(YELLOW)),
+        B::Heavy => (rgb(0xFFB08A), rgb(ORANGE)),
+        B::Ring => (rgb(0xB8A8FF), rgb(VIOLET)),
+        B::Curve => (rgb(0x8CFFE0), rgb(GREEN)),
+    };
+    let pulse = 0.85 + 0.15 * (age * 14.0).sin();
+    gfx::additive(|| gfx::glow(x, y, radius * 2.6, fade(edge, 0.35 * pulse)));
+    match kind {
+        B::Needle => {
+            gfx::circle(x, y, radius * 0.8, core);
+            gfx::ring(x, y, radius * 0.8, radius * 1.1, 0.0, 360.0, edge);
+        }
+        B::Heavy => {
+            gfx::circle(x, y, radius, edge);
+            gfx::circle(x, y, radius * 0.6, core);
+            gfx::ring(x, y, radius * 1.15, radius * 1.4, 0.0, 360.0, fade(edge, 0.6));
+        }
+        B::Ring => {
+            gfx::ring(x, y, radius * 0.55, radius * 1.05, 0.0, 360.0, edge);
+            gfx::circle(x, y, radius * 0.35, core);
+        }
+        _ => {
+            gfx::circle(x, y, radius, edge);
+            gfx::circle(x, y, radius * 0.55, core);
+        }
+    }
+}
+
+/// A piece of loot on the field.
+pub fn pickup(x: f32, y: f32, loot: crate::game::Loot, age: f32) {
+    use crate::game::Loot;
+    let bob = (age * 4.0).sin() * 1.5;
+    match loot {
+        Loot::Shard(_) => {
+            gfx::additive(|| gfx::glow(x, y + bob, 8.0, fade(rgb(CYAN), 0.4)));
+            gfx::transformed(x, y + bob, age * 120.0, 1.0, 1.0, || {
+                let pts = [(0.0, -4.5), (3.2, 0.0), (0.0, 4.5), (-3.2, 0.0)];
+                gfx::poly_fill(&pts, rgb(CYAN));
+                gfx::poly_line(&pts, 1.0, rgb(0xFFFFFF));
+            });
+        }
+        Loot::Module(m) => {
+            let c = rarity_color(m.rarity);
+            gfx::additive(|| gfx::glow(x, y + bob, 16.0, fade(c, 0.5)));
+            gfx::rrect(x - 7.0, y - 7.0 + bob, 14.0, 14.0, 3.0, mix(rgb(INK), c, 0.4));
+            gfx::rrect_lines(x - 7.0, y - 7.0 + bob, 14.0, 14.0, 3.0, 1.6, c);
+            gfx::circle(x, y + bob, 2.6, rgb(0xFFFFFF));
+        }
+        Loot::Repair => {
+            gfx::circle(x, y + bob, 7.0, fade(rgb(GREEN), 0.9));
+            gfx::rect(x - 4.5, y - 1.4 + bob, 9.0, 2.8, rgb(0xFFFFFF));
+            gfx::rect(x - 1.4, y - 4.5 + bob, 2.8, 9.0, rgb(0xFFFFFF));
+        }
+        Loot::Bomb => {
+            gfx::circle(x, y + bob, 7.0, rgb(ORANGE));
+            gfx::ring(x, y + bob, 7.0, 9.0, 0.0, 360.0, fade(rgb(YELLOW), 0.8));
+            gfx::circle(x, y + bob, 2.5, rgb(0xFFFFFF));
+        }
+    }
+}
+
+// ---- Panels and widgets ------------------------------------------------
+
+/// A panel: a dark plate with a neon edge.
+pub fn panel(x: f32, y: f32, w: f32, h: f32, accent: u32, alpha: f32) {
+    gfx::rrect(x, y, w, h, 8.0, fade(rgb(PANEL), 0.92 * alpha));
+    gfx::rrect_lines(x, y, w, h, 8.0, 1.6, fade(rgb(accent), 0.75 * alpha));
+}
+
+/// A button, highlighted when it has the focus.
+pub fn button(x: f32, y: f32, w: f32, h: f32, label: &str, focused: bool, accent: u32, size: f32) {
+    let a = rgb(accent);
+    if focused {
+        gfx::additive(|| gfx::glow(x + w / 2.0, y + h / 2.0, w * 0.55, fade(a, 0.16)));
+        gfx::rrect(x, y, w, h, 8.0, fade(mix(rgb(PANEL), a, 0.28), 0.95));
+        gfx::rrect_lines(x, y, w, h, 8.0, 2.2, a);
+    } else {
+        gfx::rrect(x, y, w, h, 8.0, fade(rgb(PANEL), 0.85));
+        gfx::rrect_lines(x, y, w, h, 8.0, 1.2, fade(rgb(EDGE), 0.9));
+    }
+    let color = if focused { rgb(0xFFFFFF) } else { rgb(TEXT) };
+    let ty = y + (h - size) / 2.0 - size * 0.08;
+    gfx::text(label, x + w / 2.0, ty, size, color, Align::Center);
+}
+
+/// A row of pips, filled up to `value` out of `max`.
+pub fn pips(x: f32, y: f32, value: i32, max: i32, color: u32, size: f32, gap: f32) {
+    for i in 0..max.max(0) {
+        let px = x + i as f32 * (size + gap);
+        if i < value {
+            gfx::rrect(px, y, size, size, 2.0, rgb(color));
+            gfx::rrect_lines(px, y, size, size, 2.0, 1.0, fade(rgb(0xFFFFFF), 0.7));
+        } else {
+            gfx::rrect(px, y, size, size, 2.0, fade(rgb(color), 0.16));
+            gfx::rrect_lines(px, y, size, size, 2.0, 1.0, fade(rgb(color), 0.45));
+        }
+    }
+}
+
+/// A horizontal bar, `t` from 0 to 1.
+pub fn bar(x: f32, y: f32, w: f32, h: f32, t: f32, color: u32, back: u32) {
+    let t = t.clamp(0.0, 1.0);
+    gfx::rrect(x, y, w, h, h / 2.0, fade(rgb(back), 0.9));
+    if t > 0.0 {
+        gfx::rrect(x, y, (w * t).max(h), h, h / 2.0, rgb(color));
+        gfx::rrect(x, y, (w * t).max(h), h * 0.45, h / 4.0, fade(rgb(0xFFFFFF), 0.25));
+    }
+    gfx::rrect_lines(x, y, w, h, h / 2.0, 1.0, fade(rgb(color), 0.7));
+}
+
+/// The game's title, drawn with a neon glow.
+pub fn logo(x: f32, y: f32, size: f32, time: f32, sub: &str) {
+    let flicker = 0.9 + 0.1 * (time * 7.0).sin();
+    gfx::additive(|| {
+        gfx::glow(x, y + size * 0.5, size * 2.6, fade(rgb(MAGENTA), 0.16 * flicker));
+    });
+    gfx::text_glow("NEON SKIES", x, y, size, rgb(0xFFFFFF), fade(rgb(MAGENTA), 0.9), Align::Center);
+    gfx::text(sub, x, y + size * 1.15, size * 0.42, fade(rgb(CYAN), 0.95), Align::Center);
+}
+
+/// A small icon for a weapon slot, drawn from its slot.
+pub fn slot_icon(slot: crate::data::Slot, x: f32, y: f32, color: u32) {
+    let c = rgb(color);
+    match slot {
+        crate::data::Slot::Main => {
+            gfx::rect(x - 1.5, y - 6.0, 3.0, 12.0, c);
+            gfx::rect(x - 4.0, y - 2.0, 8.0, 3.0, c);
+        }
+        crate::data::Slot::Side => {
+            // Two small wings: the slot holds a pair, not one big thing.
+            for dx in [-4.5, 4.5] {
+                gfx::tri((x + dx, y - 6.0), (x + dx + 3.6, y + 5.0), (x + dx - 3.6, y + 5.0), c);
+            }
+        }
+        crate::data::Slot::Shield => {
+            let pts = [(0.0, -6.0), (5.5, -3.0), (4.0, 4.0), (0.0, 7.0), (-4.0, 4.0), (-5.5, -3.0)];
+            gfx::transformed(x, y, 0.0, 1.0, 1.0, || gfx::poly_line(&pts, 1.6, c));
+        }
+        crate::data::Slot::Engine => {
+            gfx::tri((x - 4.0, y - 5.0), (x + 4.0, y - 5.0), (x, y + 7.0), c);
+        }
+    }
+}
+
+/// The pattern an enemy fires, as a small diagram for the codex.
+pub fn pattern_icon(pattern: Pattern, x: f32, y: f32, color: u32) {
+    let c = rgb(color);
+    match pattern {
+        Pattern::Aimed => {
+            gfx::circle(x, y, 2.5, c);
+            gfx::line(x, y, x, y + 9.0, 1.5, c);
+        }
+        Pattern::Fan => {
+            for i in 0..3 {
+                let a = std::f32::consts::FRAC_PI_2 + (i as f32 - 1.0) * 0.45;
+                gfx::line(x, y - 4.0, x + a.cos() * 12.0, y - 4.0 + a.sin() * 12.0, 1.4, c);
+            }
+        }
+        Pattern::Ring | Pattern::Spiral => {
+            gfx::ring(x, y, 6.0, 7.5, 0.0, 360.0, c);
+            if pattern == Pattern::Spiral {
+                gfx::circle(x + 6.5, y, 2.0, c);
+            }
+        }
+        Pattern::Column => {
+            for i in 0..3 {
+                gfx::rect(x - 1.0 + i as f32 * 0.0, y - 8.0 + i as f32 * 6.0, 2.0, 4.0, c);
+            }
+        }
+        Pattern::Curve => {
+            gfx::circle(x - 5.0, y - 4.0, 2.2, c);
+            gfx::circle(x, y + 1.0, 2.2, c);
+            gfx::circle(x + 5.0, y + 5.0, 2.2, c);
+        }
+        Pattern::Lance => {
+            gfx::line(x, y - 9.0, x, y + 9.0, 2.0, c);
+        }
+        Pattern::Orb => {
+            gfx::circle(x, y, 5.0, c);
+            gfx::ring(x, y, 7.5, 8.5, 0.0, 360.0, fade(c, 0.6));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::SHIPS;
+
+    #[test]
+    fn the_palette_is_dark_with_bright_accents() {
+        // The background must stay dark so the neon reads.
+        for c in [BG, INK, PANEL] {
+            let col = rgb(c);
+            assert!(col.r < 60 && col.g < 60 && col.b < 70, "{c:#x} is too bright for a background");
+        }
+        // The accents must be bright enough to stand out.
+        for c in [CYAN, MAGENTA, YELLOW, GREEN, RED, ORANGE, VIOLET] {
+            let col = rgb(c);
+            assert!(col.r as u32 + col.g as u32 + col.b as u32 > 300, "{c:#x} is too dull for an accent");
+        }
+    }
+
+    #[test]
+    fn every_fighter_has_its_own_colour() {
+        let mut seen = std::collections::BTreeSet::new();
+        for s in SHIPS.iter() {
+            assert!(seen.insert(s.color), "{} shares a colour", s.id);
+        }
+    }
+
+    #[test]
+    fn the_backdrop_has_stars_and_scrolls() {
+        let mut b = Backdrop::new();
+        assert_eq!(b.stars.len(), 70);
+        let before = b.scroll;
+        b.update(1.0, 60.0);
+        assert!(b.scroll > before);
+        // The stars stay inside the unit square, so they tile forever.
+        for s in &b.stars {
+            assert!((0.0..1.0).contains(&s.x) && (0.0..1.0).contains(&s.y));
+            assert!(s.speed > 0.0 && s.size > 0.0);
+        }
+    }
+
+    #[test]
+    fn every_sector_has_a_sky_and_an_accent() {
+        for sector in Sector::ALL {
+            let (top, bottom) = sector.sky();
+            assert_ne!(top, bottom, "{sector:?} needs a gradient");
+            assert!(sector.accent() > 0);
+        }
+    }
+
+    #[test]
+    fn rarities_get_distinct_colours() {
+        let mut seen = std::collections::BTreeSet::new();
+        for r in Rarity::ALL {
+            assert!(seen.insert(r.color()));
+        }
+    }
+}

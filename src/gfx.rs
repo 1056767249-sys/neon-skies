@@ -1,0 +1,470 @@
+//! Drawing primitives, a layout that reads the window's real size, and text
+//! from atlases that hold only the characters each size has drawn.
+//!
+//! The game lays out in logical units: the logical height is always 480 and
+//! the logical width follows the window's shape, so a 640x480 handheld and a
+//! 1024x768 one both see 480 units of height, while a wide desktop window
+//! simply gets more width. Text atlases are rasterized at the window's pixel
+//! size, so letters stay crisp however large the window is.
+
+use raylib_sys::{self as ffi, Camera2D, Color, Font, Rectangle, Vector2};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::CString;
+use std::path::PathBuf;
+
+/// The logical height every layout is computed against.
+pub const H: f32 = 480.0;
+/// The playfield's logical size: a fixed vertical strip, so a run plays the
+/// same on every screen.
+pub const FIELD_W: f32 = 360.0;
+pub const FIELD_H: f32 = 480.0;
+
+/// Source Han Sans CN Bold, subset to GB2312 and Latin (SIL Open Font License).
+static FONT: &[u8] = include_bytes!("../assets/fonts/SourceHanSansCN-Bold-subset.otf");
+
+pub const fn rgb(hex: u32) -> Color {
+    Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a: 255 }
+}
+
+pub fn fade(c: Color, a: f32) -> Color {
+    Color { a: (c.a as f32 * a.clamp(0.0, 1.0)) as u8, ..c }
+}
+
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+    Color { r: l(a.r, b.r), g: l(a.g, b.g), b: l(a.b, b.b), a: l(a.a, b.a) }
+}
+
+pub fn v(x: f32, y: f32) -> Vector2 {
+    Vector2 { x, y }
+}
+
+pub fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+pub fn ease_in(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t
+}
+
+/// Overshoots a little and settles: for things that pop in.
+pub fn ease_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    1.0 + t * t * (2.7 * t + 1.7)
+}
+
+pub fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A value that eases toward a target, frame-rate independent.
+pub fn approach(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
+    current + (target - current) * (1.0 - (-rate * dt).exp())
+}
+
+// ---- The view ----------------------------------------------------------
+
+/// The logical canvas this frame: `w` units wide, always `H` tall, with the
+/// playfield centred in it.
+#[derive(Clone, Copy)]
+pub struct View {
+    pub w: f32,
+    pub h: f32,
+    /// Window pixels per logical unit.
+    pub zoom: f32,
+    /// Window pixels per logical unit, counting the display's pixel density.
+    pub px: f32,
+    /// The playfield's left edge and top edge, in logical units.
+    pub fx: f32,
+    pub fy: f32,
+}
+
+thread_local! {
+    static FONTS: RefCell<Fonts> = RefCell::new(Fonts::default());
+}
+
+/// The drawing area in window pixels and the display's pixel density. On
+/// macOS a high-DPI window draws in framebuffer pixels; elsewhere raylib
+/// scales points itself.
+fn surface() -> (f32, f32, f32) {
+    unsafe {
+        if cfg!(target_os = "macos") {
+            (ffi::GetRenderWidth() as f32, ffi::GetRenderHeight() as f32, 1.0)
+        } else {
+            (ffi::GetScreenWidth() as f32, ffi::GetScreenHeight() as f32, ffi::GetWindowScaleDPI().x.max(1.0))
+        }
+    }
+}
+
+/// Computes this frame's view and rebuilds text atlases that gained characters.
+pub fn begin_frame() -> View {
+    let (sw, sh, dpi) = surface();
+    // The logical height is 480; the width follows the window, but never
+    // drops below the playfield, so a narrow window letterboxes instead.
+    let zoom = (sh / H).min(sw / FIELD_W).max(0.05);
+    let w = sw / zoom;
+    let view = View { w, h: H, zoom, px: zoom * dpi, fx: (w - FIELD_W) / 2.0, fy: 0.0 };
+    FONTS.with(|f| f.borrow_mut().frame(view.px));
+    view
+}
+
+pub fn camera(view: View, shake: (f32, f32)) -> Camera2D {
+    Camera2D {
+        offset: v(shake.0 * view.zoom, shake.1 * view.zoom),
+        target: v(0.0, 0.0),
+        rotation: 0.0,
+        zoom: view.zoom,
+    }
+}
+
+/// Restricts drawing to the playfield. The scissor is in window pixels and
+/// does not follow the camera, so the field stays put while its contents
+/// shake, and nothing leaks into the margins where the HUD lives.
+pub fn clip_field(view: &View) {
+    unsafe {
+        ffi::BeginScissorMode(
+            (view.fx * view.zoom) as i32,
+            (view.fy * view.zoom) as i32,
+            (FIELD_W * view.zoom) as i32,
+            (FIELD_H * view.zoom) as i32,
+        );
+    }
+}
+
+pub fn unclip() {
+    unsafe { ffi::EndScissorMode() };
+}
+
+/// Covers whatever lies outside the logical canvas, in window coordinates.
+pub fn letterbox(view: View, c: Color) {
+    let (sw, sh, _) = surface();
+    let (w, h) = (view.w * view.zoom, view.h * view.zoom);
+    let r = |x: f32, y: f32, w: f32, h: f32| unsafe {
+        if w > 0.0 && h > 0.0 {
+            ffi::DrawRectangleRec(Rectangle { x, y, width: w, height: h }, c);
+        }
+    };
+    r(0.0, 0.0, (sw - w) / 2.0, sh);
+    r((sw + w) / 2.0, 0.0, (sw - w) / 2.0, sh);
+    r(0.0, 0.0, sw, (sh - h) / 2.0);
+    r(0.0, (sh + h) / 2.0, sw, (sh - h) / 2.0);
+}
+
+// ---- Shapes ------------------------------------------------------------
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
+    unsafe { ffi::DrawRectangleRec(Rectangle { x, y, width: w, height: h }, c) }
+}
+
+fn segs(r: f32) -> i32 {
+    ((r / 1.5) as i32).clamp(6, 24)
+}
+
+pub fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
+    if w <= 0.0 || h <= 0.0 || c.a == 0 {
+        return;
+    }
+    let roundness = (2.0 * r / w.min(h)).min(1.0);
+    unsafe { ffi::DrawRectangleRounded(Rectangle { x, y, width: w, height: h }, roundness, segs(r), c) }
+}
+
+pub fn rrect_lines(x: f32, y: f32, w: f32, h: f32, r: f32, thick: f32, c: Color) {
+    if w <= thick || h <= thick || c.a == 0 {
+        return;
+    }
+    let (x, y, w, h) = (x + thick / 2.0, y + thick / 2.0, w - thick, h - thick);
+    let roundness = (2.0 * (r - thick / 2.0).max(0.5) / w.min(h)).min(1.0);
+    unsafe { ffi::DrawRectangleRoundedLinesEx(Rectangle { x, y, width: w, height: h }, roundness, segs(r), thick, c) }
+}
+
+pub fn circle(x: f32, y: f32, r: f32, c: Color) {
+    if r <= 0.0 {
+        return;
+    }
+    unsafe { ffi::DrawCircleV(v(x, y), r, c) }
+}
+
+/// A ring between two radii, from `a0` to `a1` degrees (0 is right, clockwise on screen).
+pub fn ring(x: f32, y: f32, r0: f32, r1: f32, a0: f32, a1: f32, c: Color) {
+    if r1 <= r0 || c.a == 0 {
+        return;
+    }
+    unsafe { ffi::DrawRing(v(x, y), r0, r1, a0, a1, segs(r1) * 2, c) }
+}
+
+pub fn line(x1: f32, y1: f32, x2: f32, y2: f32, thick: f32, c: Color) {
+    unsafe { ffi::DrawLineEx(v(x1, y1), v(x2, y2), thick, c) }
+}
+
+/// A filled triangle in any winding.
+pub fn tri(a: (f32, f32), b: (f32, f32), c: (f32, f32), col: Color) {
+    let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let (b, c) = if cross > 0.0 { (c, b) } else { (b, c) };
+    unsafe { ffi::DrawTriangle(v(a.0, a.1), v(b.0, b.1), v(c.0, c.1), col) }
+}
+
+/// A closed outline through `pts`, drawn as thick lines.
+pub fn poly_line(pts: &[(f32, f32)], thick: f32, c: Color) {
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        line(a.0, a.1, b.0, b.1, thick, c);
+    }
+}
+
+/// A filled convex polygon, as a fan from its first point.
+pub fn poly_fill(pts: &[(f32, f32)], c: Color) {
+    for i in 1..pts.len().saturating_sub(1) {
+        tri(pts[0], pts[i], pts[i + 1], c);
+    }
+}
+
+/// A soft round light that fades to nothing at `r`.
+pub fn glow(x: f32, y: f32, r: f32, c: Color) {
+    if r <= 0.0 || c.a == 0 {
+        return;
+    }
+    unsafe { ffi::DrawCircleGradient(v(x, y), r, c, fade(c, 0.0)) }
+}
+
+pub fn grad_v(x: f32, y: f32, w: f32, h: f32, top: Color, bottom: Color) {
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    unsafe { ffi::DrawRectangleGradientEx(Rectangle { x, y, width: w, height: h }, top, bottom, bottom, top) }
+}
+
+pub fn grad_h(x: f32, y: f32, w: f32, h: f32, left: Color, right: Color) {
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    unsafe { ffi::DrawRectangleGradientEx(Rectangle { x, y, width: w, height: h }, left, left, right, right) }
+}
+
+/// Draws what `f` draws moved to `(x, y)`, turned by `deg` and scaled.
+pub fn transformed(x: f32, y: f32, deg: f32, sx: f32, sy: f32, f: impl FnOnce()) {
+    unsafe {
+        ffi::rlPushMatrix();
+        ffi::rlTranslatef(x, y, 0.0);
+        ffi::rlRotatef(deg, 0.0, 0.0, 1.0);
+        ffi::rlScalef(sx, sy, 1.0);
+    }
+    f();
+    unsafe { ffi::rlPopMatrix() };
+}
+
+/// Draws what `f` draws with additive blending, for light.
+pub fn additive(f: impl FnOnce()) {
+    unsafe { ffi::BeginBlendMode(ffi::BlendMode::BLEND_ADDITIVE as i32) };
+    f();
+    unsafe { ffi::EndBlendMode() };
+}
+
+// ---- Text --------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+struct Atlas {
+    chars: BTreeSet<i32>,
+    font: Option<Font>,
+    dirty: bool,
+}
+
+#[derive(Default)]
+struct Fonts {
+    px: f32,
+    atlases: HashMap<i32, Atlas>,
+    /// Gizlet Sans on a device, when the Runtime provides it.
+    system: Option<PathBuf>,
+}
+
+/// The Gizlet Sans file the Runtime offers, if this is a device with a new
+/// enough Runtime image. The bundled font is the fallback everywhere else.
+fn system_font() -> Option<PathBuf> {
+    let dir = std::env::var_os("GIZLET_FONT_DIR")?;
+    let path = PathBuf::from(dir).join("GizletSans-Bold.ttf");
+    path.is_file().then_some(path)
+}
+
+fn load(px: i32, chars: &BTreeSet<i32>, system: Option<&PathBuf>) -> Font {
+    let cps: Vec<i32> = chars.iter().copied().collect();
+    unsafe {
+        let f = match system.and_then(|p| CString::new(p.to_string_lossy().as_bytes()).ok()) {
+            Some(path) => ffi::LoadFontEx(path.as_ptr(), px, cps.as_ptr(), cps.len() as i32),
+            None => ffi::LoadFontFromMemory(
+                c".otf".as_ptr(),
+                FONT.as_ptr(),
+                FONT.len() as i32,
+                px,
+                cps.as_ptr(),
+                cps.len() as i32,
+            ),
+        };
+        ffi::SetTextureFilter(f.texture, ffi::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
+        f
+    }
+}
+
+impl Fonts {
+    fn frame(&mut self, px: f32) {
+        if self.system.is_none() {
+            self.system = system_font();
+        }
+        if (px - self.px).abs() > 1e-3 {
+            for (_, a) in self.atlases.drain() {
+                if let Some(f) = a.font {
+                    unsafe { ffi::UnloadFont(f) };
+                }
+            }
+            self.px = px;
+        }
+        let system = self.system.clone();
+        for (&size, a) in self.atlases.iter_mut() {
+            if a.dirty {
+                if let Some(f) = a.font.take() {
+                    unsafe { ffi::UnloadFont(f) };
+                }
+                a.font = Some(load(size, &a.chars, system.as_ref()));
+                a.dirty = false;
+            }
+        }
+    }
+
+    /// The font for `size` logical pixels holding `s`'s characters, as far as
+    /// it can this frame.
+    fn get(&mut self, size: f32, s: &str) -> Font {
+        let px = ((size * self.px / 2.0).round() as i32 * 2).clamp(8, 240);
+        let a =
+            self.atlases.entry(px).or_insert_with(|| Atlas { chars: (32..127).collect(), font: None, dirty: false });
+        for ch in s.chars() {
+            if a.chars.insert(ch as i32) {
+                a.dirty = true;
+            }
+        }
+        // A new atlas loads at once; one that gained characters is rebuilt
+        // next frame, since this frame's batch may still use its texture.
+        if a.font.is_none() {
+            let system = self.system.clone();
+            a.font = Some(load(px, &a.chars, system.as_ref()));
+            a.dirty = false;
+        }
+        a.font.unwrap()
+    }
+}
+
+pub fn measure(s: &str, size: f32) -> f32 {
+    let Ok(c) = CString::new(s) else { return 0.0 };
+    FONTS.with(|f| {
+        let font = f.borrow_mut().get(size, s);
+        unsafe { ffi::MeasureTextEx(font, c.as_ptr(), size, 0.0).x }
+    })
+}
+
+/// Draws `s` with its top at `y`. Returns its width.
+pub fn text(s: &str, x: f32, y: f32, size: f32, color: Color, align: Align) -> f32 {
+    if color.a == 0 || s.is_empty() {
+        return 0.0;
+    }
+    let Ok(c) = CString::new(s) else { return 0.0 };
+    FONTS.with(|f| {
+        let font = f.borrow_mut().get(size, s);
+        unsafe {
+            let w = ffi::MeasureTextEx(font, c.as_ptr(), size, 0.0).x;
+            let x = match align {
+                Align::Left => x,
+                Align::Center => x - w / 2.0,
+                Align::Right => x - w,
+            };
+            ffi::DrawTextEx(font, c.as_ptr(), v(x, y), size, 0.0, color);
+            w
+        }
+    })
+}
+
+/// Text with a soft dark outline, for titles and numbers over busy scenes.
+pub fn text_glow(s: &str, x: f32, y: f32, size: f32, color: Color, halo: Color, align: Align) -> f32 {
+    let d = (size * 0.06).max(0.8);
+    for (dx, dy) in [(-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d)] {
+        text(s, x + dx, y + dy, size, halo, align);
+    }
+    text(s, x, y, size, color, align)
+}
+
+/// Text in a box `w` wide, broken at spaces (Latin) or between characters
+/// (CJK). Returns the height used.
+pub fn text_wrapped(s: &str, x: f32, y: f32, w: f32, size: f32, line_h: f32, color: Color, align: Align) -> f32 {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let cjk = s.chars().any(|c| c as u32 >= 0x2E80);
+    let pieces: Vec<String> =
+        if cjk { s.chars().map(String::from).collect() } else { s.split(' ').map(|p| format!("{p} ")).collect() };
+    for p in pieces {
+        let trial = format!("{cur}{p}");
+        if !cur.is_empty() && measure(trial.trim_end(), size) > w {
+            lines.push(cur.trim_end().to_string());
+            cur = p.trim_start().to_string();
+        } else {
+            cur = trial;
+        }
+    }
+    if !cur.trim().is_empty() {
+        lines.push(cur.trim_end().to_string());
+    }
+    let ax = match align {
+        Align::Left => x,
+        Align::Center => x + w / 2.0,
+        Align::Right => x + w,
+    };
+    for (i, l) in lines.iter().enumerate() {
+        text(l, ax, y + i as f32 * line_h, size, color, align);
+    }
+    lines.len() as f32 * line_h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn easing_stays_in_range() {
+        for t in [-1.0, 0.0, 0.25, 0.5, 1.0, 2.0] {
+            assert!((0.0..=1.0).contains(&ease_out(t)), "ease_out({t})");
+            assert!((0.0..=1.0).contains(&ease_in(t)), "ease_in({t})");
+            assert!((0.0..=1.0).contains(&smooth(t)), "smooth({t})");
+        }
+    }
+
+    #[test]
+    fn ease_back_settles_at_one() {
+        assert!((ease_back(1.0) - 1.0).abs() < 1e-5);
+        assert!(ease_back(0.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn approach_closes_the_gap() {
+        let mut x = 0.0;
+        for _ in 0..240 {
+            x = approach(x, 10.0, 8.0, 1.0 / 60.0);
+        }
+        assert!((x - 10.0).abs() < 0.01, "approach should settle, got {x}");
+    }
+
+    #[test]
+    fn colours_mix_and_fade() {
+        let a = rgb(0x000000);
+        let b = rgb(0xFFFFFF);
+        let m = mix(a, b, 0.5);
+        assert!((m.r as i32 - 127).abs() <= 1);
+        assert_eq!(fade(b, 0.5).a, 127);
+        assert_eq!(fade(b, 2.0).a, 255, "fade clamps");
+    }
+}

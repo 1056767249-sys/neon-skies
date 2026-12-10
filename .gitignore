@@ -1,0 +1,19 @@
+# Build outputs
+/target
+/dist
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Local capture scratch
+/.capture
+
+# This machine's toolchain paths
+/scripts/local-env.sh
+
+# WorkBuddy's own project notes
+/.workbuddy

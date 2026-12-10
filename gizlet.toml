@@ -1,0 +1,76 @@
+id = "io.gizlet.neon-skies"
+name = "Neon Skies"
+version = "0.1.0"
+kind = "app"
+category = "game"
+subcategories = ["shooter", "arcade", "action"]
+description = "Thread a neon fighter through 33 stages of bullet-hell, stack weapon modules, and break the final core."
+color = "#7A2BFF"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+pattern = "store/pattern.png"
+screenshots = [
+  "store/screenshots/01-title.png",
+  "store/screenshots/02-combat.png",
+  "store/screenshots/03-boss.png",
+  "store/screenshots/04-hangar.png",
+  "store/screenshots/05-upgrade.png",
+  "store/screenshots/06-talents.png",
+]
+
+[names]
+zh-CN = "霓虹空战"
+
+[descriptions]
+zh-CN = "驾驶霓虹战机穿越 33 关弹幕地狱，叠加武器模块，击碎最终核心。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "dpad"
+action = "Move the fighter"
+actions = { zh-CN = "移动战机" }
+
+[[controls]]
+button = "a"
+action = "Hold to fire"
+actions = { zh-CN = "按住开火" }
+
+[[controls]]
+button = "b"
+action = "Release a nova bomb"
+actions = { zh-CN = "释放新星炸弹" }
+
+[[controls]]
+button = "start"
+action = "Pause"
+actions = { zh-CN = "暂停" }
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/neon-skies"
+
+[[packages]]
+target = "x86_64-pc-windows-msvc"
+tier = "full"
+entry = "bin/neon-skies.exe"
+
+[[packages]]
+target = "aarch64-apple-darwin"
+tier = "full"
+entry = "bin/neon-skies"
+
+[[packages]]
+target = "x86_64-apple-darwin"
+tier = "full"
+entry = "bin/neon-skies"
+
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
