@@ -98,6 +98,16 @@ thread_local! {
     static WIDTHS: RefCell<Vec<(i32, String, f32)>> = RefCell::new(Vec::new());
     /// Draw calls issued since the last reset, for the frame budget.
     static DRAWS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Blend-mode passes, each of which submits the batch it interrupted.
+    static PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Glows waiting for the frame's single additive pass.
+    static LIGHTS: RefCell<Vec<(f32, f32, f32, Color)>> = RefCell::new(Vec::new());
+    /// The logical canvas, so a sprite that is off it costs nothing.
+    static BOUNDS: std::cell::Cell<(f32, f32, f32, f32)> =
+        const { std::cell::Cell::new((-1.0e6, -1.0e6, 1.0e6, 1.0e6)) };
+    /// Wrapped paragraphs already broken into lines, so a long description
+    /// is measured once instead of every frame.
+    static LAYOUTS: RefCell<Vec<(String, f32, f32, Vec<String>)>> = RefCell::new(Vec::new());
 }
 
 /// Counts one draw call.
@@ -112,6 +122,13 @@ pub fn draws() -> u32 {
 
 pub fn reset_draws() {
     DRAWS.with(|d| d.set(0));
+    PASSES.with(|p| p.set(0));
+}
+
+/// Blend-mode passes since the last reset: each one makes the renderer submit
+/// a batch, so this is what a frame really costs a handheld.
+pub fn passes() -> u32 {
+    PASSES.with(|p| p.get())
 }
 
 /// Sets this frame's drawing budget.
@@ -121,6 +138,11 @@ pub fn set_quality(q: u8) {
 
 pub fn quality() -> u8 {
     QUALITY.with(|c| c.get())
+}
+
+/// The window's size in pixels, for the settings read-out.
+pub fn screen_size() -> (i32, i32) {
+    unsafe { (ffi::GetScreenWidth(), ffi::GetScreenHeight()) }
 }
 
 /// Whether the frame can afford decoration that is only there to shine.
@@ -149,6 +171,8 @@ pub fn begin_frame() -> View {
     let zoom = (sh / H).min(sw / FIELD_W).max(0.05);
     let w = sw / zoom;
     let view = View { w, h: H, zoom, px: zoom * dpi, fx: (w - FIELD_W) / 2.0, fy: 0.0 };
+    BOUNDS.with(|b| b.set((0.0, 0.0, w, H)));
+    LIGHTS.with(|l| l.borrow_mut().clear());
     FONTS.with(|f| f.borrow_mut().frame(view.px));
     view
 }
@@ -328,9 +352,11 @@ pub fn poly_fill(pts: &[(f32, f32)], c: Color) {
 
 /// A soft round light that fades to nothing at `r`.
 pub fn glow(x: f32, y: f32, r: f32, c: Color) {
-    // The cheapest thing to lose: a wide, blended disc of pixels that is
-    // only there to look warm.
-    if r <= 0.0 || c.a == 0 || quality() == LOW {
+    glow_now(x, y, r, c);
+}
+
+fn glow_now(x: f32, y: f32, r: f32, c: Color) {
+    if r <= 0.0 || c.a == 0 {
         return;
     }
     if let Some(tex) = SPRITES.with(|s| s.borrow().light) {
@@ -339,6 +365,46 @@ pub fn glow(x: f32, y: f32, r: f32, c: Color) {
     }
     drawn(1);
     unsafe { ffi::DrawCircleGradient(v(x, y), r, c, fade(c, 0.0)) }
+}
+
+/// A light held back until the frame's single additive pass.
+///
+/// Switching blend modes makes the renderer submit the batch it has built, so
+/// a `BeginBlendMode`/`EndBlendMode` pair around one glow costs two flushes. A
+/// bullet-hell field draws a glow for every bullet: at two hundred bullets that
+/// is four hundred flushes a frame, which a small GPU feels as stutter.
+/// Collecting them draws the same picture in one pass.
+pub fn light(x: f32, y: f32, r: f32, c: Color) {
+    if r <= 0.0 || c.a == 0 {
+        return;
+    }
+    let (bx0, by0, bx1, by1) = BOUNDS.with(|b| b.get());
+    if x + r < bx0 - 16.0 || x - r > bx1 + 16.0 || y + r < by0 - 16.0 || y - r > by1 + 16.0 {
+        return;
+    }
+    LIGHTS.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.len() < 512 {
+            l.push((x, y, r, c));
+        }
+    });
+}
+
+/// Draws every light collected since the last flush, in one additive pass.
+pub fn flush_lights() {
+    LIGHTS.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.is_empty() {
+            return;
+        }
+        PASSES.with(|p| p.set(p.get() + 2));
+        unsafe { ffi::BeginBlendMode(ffi::BlendMode::BLEND_ADDITIVE as i32) };
+        for &(x, y, r, c) in l.iter() {
+            glow_now(x, y, r, c);
+        }
+        unsafe { ffi::EndBlendMode() };
+        l.clear();
+    });
 }
 
 pub fn grad_v(x: f32, y: f32, w: f32, h: f32, top: Color, bottom: Color) {
@@ -433,6 +499,12 @@ fn disc(size: usize) -> Vec<u8> {
 
 /// `tex` filling `(x, y)` with size `(w, h)`, tinted.
 fn quad(tex: Texture2D, x: f32, y: f32, w: f32, h: f32, tint: Color) {
+    // A sprite entirely off the canvas is a wasted submission: on a handheld
+    // the field holds hundreds of bullets and a few are always outside.
+    let (bx0, by0, bx1, by1) = BOUNDS.with(|b| b.get());
+    if x > bx1 + 16.0 || y > by1 + 16.0 || x + w < bx0 - 16.0 || y + h < by0 - 16.0 {
+        return;
+    }
     drawn(1);
     unsafe {
         ffi::DrawTexturePro(
@@ -460,6 +532,7 @@ pub fn transformed(x: f32, y: f32, deg: f32, sx: f32, sy: f32, f: impl FnOnce())
 
 /// Draws what `f` draws with additive blending, for light.
 pub fn additive(f: impl FnOnce()) {
+    PASSES.with(|p| p.set(p.get() + 2));
     unsafe { ffi::BeginBlendMode(ffi::BlendMode::BLEND_ADDITIVE as i32) };
     f();
     unsafe { ffi::EndBlendMode() };
@@ -486,6 +559,9 @@ struct Fonts {
     atlases: HashMap<i32, Atlas>,
     /// Gizlet Sans on a device, when the Runtime provides it.
     system: Option<PathBuf>,
+    /// The path has been looked for once; a missing file is not a stat a
+    /// frame.
+    checked: bool,
 }
 
 /// The Gizlet Sans file the Runtime offers, if this is a device with a new
@@ -517,10 +593,15 @@ fn load(px: i32, chars: &BTreeSet<i32>, system: Option<&PathBuf>) -> Font {
 
 impl Fonts {
     fn frame(&mut self, px: f32) {
-        if self.system.is_none() {
+        if !self.checked {
             self.system = system_font();
+            self.checked = true;
         }
-        if (px - self.px).abs() > 1e-3 {
+        // A window that is a fraction of a pixel taller one frame than the
+        // next would otherwise unload and re-rasterise every atlas, every
+        // frame. Only a real size change is worth rebuilding for.
+        let changed = self.px <= 0.0 || (px - self.px).abs() > self.px * 0.06;
+        if changed {
             for (_, a) in self.atlases.drain() {
                 if let Some(f) = a.font {
                     unsafe { ffi::UnloadFont(f) };
@@ -643,8 +724,43 @@ pub fn text_glow(s: &str, x: f32, y: f32, size: f32, color: Color, halo: Color, 
 }
 
 /// Text in a box `w` wide, broken at spaces (Latin) or between characters
-/// (CJK). Returns the height used.
+/// (CJK). Returns the height used. The break is remembered, since a long
+/// description otherwise measures every prefix of itself each frame.
 pub fn text_wrapped(s: &str, x: f32, y: f32, w: f32, size: f32, line_h: f32, color: Color, align: Align) -> f32 {
+    let ax = match align {
+        Align::Left => x,
+        Align::Center => x + w / 2.0,
+        Align::Right => x + w,
+    };
+    let known = LAYOUTS.with(|cache| {
+        let cache = cache.borrow();
+        let hit = cache.iter().rev().find(|e| e.0 == s && (e.1 - w).abs() < 0.5 && (e.2 - size).abs() < 0.01);
+        hit.map(|e| {
+            for (i, l) in e.3.iter().enumerate() {
+                text(l, ax, y + i as f32 * line_h, size, color, align);
+            }
+            e.3.len()
+        })
+    });
+    if let Some(n) = known {
+        return n as f32 * line_h;
+    }
+    let lines = wrap_lines(s, w, size);
+    for (i, l) in lines.iter().enumerate() {
+        text(l, ax, y + i as f32 * line_h, size, color, align);
+    }
+    let n = lines.len() as f32 * line_h;
+    LAYOUTS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 48 {
+            cache.remove(0);
+        }
+        cache.push((s.to_string(), w, size, lines));
+    });
+    n
+}
+
+fn wrap_lines(s: &str, w: f32, size: f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     let cjk = s.chars().any(|c| c as u32 >= 0x2E80);
@@ -662,15 +778,7 @@ pub fn text_wrapped(s: &str, x: f32, y: f32, w: f32, size: f32, line_h: f32, col
     if !cur.trim().is_empty() {
         lines.push(cur.trim_end().to_string());
     }
-    let ax = match align {
-        Align::Left => x,
-        Align::Center => x + w / 2.0,
-        Align::Right => x + w,
-    };
-    for (i, l) in lines.iter().enumerate() {
-        text(l, ax, y + i as f32 * line_h, size, color, align);
-    }
-    lines.len() as f32 * line_h
+    lines
 }
 
 #[cfg(test)]

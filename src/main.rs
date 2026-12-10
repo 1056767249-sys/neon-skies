@@ -164,9 +164,13 @@ fn main() {
             // The game steps in fixed slices, so a slow frame still covers
             // the time it took: the fighter flies as far in a 20 fps frame
             // as in three 60 fps ones, and nothing tunnels through anything.
+            // The catch-up is bounded: a frame that has already taken 40 ms
+            // gets one slice and drops the rest, rather than spending four
+            // more slices and making the next frame later still.
             let mut left = frame.min(0.25);
+            let cap = if frame > 0.04 { 1 } else { 4 };
             let mut steps = 0;
-            while left > 1e-4 && steps < 8 {
+            while left > 1e-4 && steps < cap {
                 let step = left.min(1.0 / 60.0);
                 app.update(step, &controls);
                 left -= step;
@@ -225,6 +229,7 @@ fn budget(app: &mut App, controls: &mut input::Controls, frames: u32, store_scen
     let start = unsafe { ffi::GetTime() };
     let (mut update, mut draw, mut swap, mut whole) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut calls = Vec::new();
+    let mut passes = Vec::new();
     for i in 0..frames {
         let now = unsafe { ffi::GetTime() } - start;
         let dt = 1.0 / 60.0;
@@ -257,6 +262,7 @@ fn budget(app: &mut App, controls: &mut input::Controls, frames: u32, store_scen
             swap.push((e - d) as f32 * 1000.0);
             whole.push((e - a) as f32 * 1000.0);
             calls.push(gfx::draws());
+            passes.push(gfx::passes());
         }
     }
     let stats = |name: &str, mut v: Vec<f32>| {
@@ -278,6 +284,9 @@ fn budget(app: &mut App, controls: &mut input::Controls, frames: u32, store_scen
     println!("fps {:.0}   draw calls avg {:.0}  max {}", 1000.0 / avg.max(0.01),
         calls.iter().sum::<u32>() as f32 / calls.len().max(1) as f32,
         calls.iter().copied().max().unwrap_or(0));
+    println!("blend passes avg {:.1}  max {}", 
+        passes.iter().sum::<u32>() as f32 / passes.len().max(1) as f32,
+        passes.iter().copied().max().unwrap_or(0));
 }
 
 /// Puts the app in the scene a capture asks for. Returns the frames to

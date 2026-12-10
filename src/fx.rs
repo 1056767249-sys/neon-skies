@@ -71,8 +71,8 @@ const MAX_PARTICLES: usize = 420;
 fn cap() -> usize {
     match crate::gfx::quality() {
         crate::gfx::HIGH => MAX_PARTICLES,
-        crate::gfx::MEDIUM => 200,
-        _ => 80,
+        crate::gfx::MEDIUM => 260,
+        _ => 120,
     }
 }
 

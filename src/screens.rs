@@ -64,6 +64,8 @@ pub fn draw(app: &App, view: &View, c: &Controls) {
         Screen::Result => result(app, view),
         Screen::Settings => settings(app, view, c),
     }
+    // Lights from menus and the map, in one pass, then the flash on top.
+    gfx::flush_lights();
     app.fx.draw_flash(view.w, view.h);
     note(app, view);
     hint(app, view, c);
@@ -308,7 +310,7 @@ fn node(app: &App, x: f32, y: f32, stage: u32, boss: bool, accent: u32) {
         gfx::ring(x, y, r, r + 2.0, 0.0, 360.0, fade(rgb(0xFFFFFF), 0.6));
     } else if current {
         let pulse = 0.5 + 0.5 * (app.time * 5.0).sin();
-        gfx::additive(|| gfx::glow(x, y, r * 3.2, fade(rgb(accent), 0.25 + 0.3 * pulse)));
+        gfx::light(x, y, r * 3.2, fade(rgb(accent), 0.25 + 0.3 * pulse));
         gfx::circle(x, y, r * 0.55, rgb(0xFFFFFF));
         gfx::ring(x, y, r, r + 2.0, 0.0, 360.0, rgb(0xFFFFFF));
     } else {
@@ -419,6 +421,8 @@ fn field(app: &App, view: &View, b: &Battle) {
         art::bullet(bl.kind, ox + bl.x, oy + bl.y, bl.radius, bl.age);
     }
     app.fx.draw(ox, oy);
+    // Every light on the field in one additive pass, then the field ends.
+    gfx::flush_lights();
     gfx::unclip();
 }
 
@@ -701,7 +705,14 @@ fn settings(app: &App, view: &View, c: &Controls) {
         _ => tr(app, text::Q_LOW),
     };
     let line = if app.fps > 0.0 {
-        format!("{:.0} fps   ·   {} {}", app.fps, tr(app, text::QUALITY), level)
+        let (sw, sh) = gfx::screen_size();
+        format!(
+            "{:.0} fps · {:.0} ms · {} {} · {sw}x{sh}",
+            app.fps,
+            1000.0 / app.fps.max(1.0),
+            tr(app, text::QUALITY),
+            level
+        )
     } else {
         format!("{} {}", tr(app, text::QUALITY), level)
     };

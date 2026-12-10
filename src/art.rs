@@ -79,17 +79,15 @@ impl Backdrop {
         let accent = sector.accent();
         let quality = gfx::quality();
         gfx::grad_v(0.0, 0.0, view.w, view.h, rgb(top), rgb(bottom));
-        // A soft band of the sector's colour behind the playfield.
-        if quality < gfx::LOW {
-            gfx::additive(|| {
-                gfx::glow(view.fx + gfx::FIELD_W / 2.0, view.h * 0.42, 260.0, fade(rgb(accent), 0.10 + flash * 0.06));
-            });
-        }
-        // Seventy stars are seventy draw calls, so the sky thins out first.
+        // A soft band of the sector's colour behind the playfield. The sky is
+        // what the game looks like, so it stays at every budget: one light is
+        // one quad in the frame's single additive pass.
+        gfx::light(view.fx + gfx::FIELD_W / 2.0, view.h * 0.42, 260.0, fade(rgb(accent), 0.10 + flash * 0.06));
+        // Seventy stars are seventy draw calls, so a slow device keeps a
+        // thinner sky, but never an empty one.
         let stars = match quality {
-            gfx::HIGH => self.stars.len(),
-            gfx::MEDIUM => 22,
-            _ => 0,
+            gfx::HIGH | gfx::MEDIUM => self.stars.len(),
+            _ => 40,
         };
         for s in self.stars.iter().take(stars) {
             let y = (s.y + self.scroll * s.speed * 0.12).fract() * view.h;
@@ -101,21 +99,23 @@ impl Backdrop {
         let fx = view.fx;
         gfx::rect(fx, 0.0, gfx::FIELD_W, view.h, fade(rgb(INK), 0.55));
         let grid = fade(rgb(accent), 0.10);
-        // The grid is a couple of dozen lines; at the lowest budget the
-        // field keeps only its edges.
-        let step = if quality == gfx::MEDIUM { 80.0 } else { 40.0 };
-        if quality < gfx::LOW {
-            let off = (self.scroll * 40.0).rem_euclid(step);
-            let mut y = -step + off;
-            while y < view.h {
-                gfx::line(fx, y, fx + gfx::FIELD_W, y, 1.0, grid);
-                y += step;
-            }
-            let mut x = fx;
-            while x <= fx + gfx::FIELD_W {
-                gfx::line(x, 0.0, x, view.h, 1.0, grid);
-                x += step;
-            }
+        // The grid is a couple of dozen lines; a slower device spaces them
+        // wider rather than doing without.
+        let step = match quality {
+            gfx::HIGH => 40.0,
+            gfx::MEDIUM => 60.0,
+            _ => 80.0,
+        };
+        let off = (self.scroll * 40.0).rem_euclid(step);
+        let mut y = -step + off;
+        while y < view.h {
+            gfx::line(fx, y, fx + gfx::FIELD_W, y, 1.0, grid);
+            y += step;
+        }
+        let mut x = fx;
+        while x <= fx + gfx::FIELD_W {
+            gfx::line(x, 0.0, x, view.h, 1.0, grid);
+            x += step;
         }
         gfx::line(fx, 0.0, fx, view.h, 2.0, fade(rgb(accent), 0.6));
         gfx::line(fx + gfx::FIELD_W, 0.0, fx + gfx::FIELD_W, view.h, 2.0, fade(rgb(accent), 0.6));
@@ -149,7 +149,7 @@ pub fn ship(ship: &Ship, x: f32, y: f32, scale: f32, thrust: f32, hurt: f32) {
         gfx::circle(11.0, 10.0, 1.4, edge);
     });
     // A glow under the hull, so the fighter reads against any background.
-    gfx::additive(|| gfx::glow(x, y, 26.0 * scale, fade(c, 0.22)));
+    gfx::light(x, y, 26.0 * scale, fade(c, 0.22));
 }
 
 /// A fighter seen from the side, for the hangar: larger and with more detail.
@@ -186,7 +186,7 @@ pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool)
     if shielded {
         gfx::ring(x, y, r + 5.0, r + 6.5, 0.0, 360.0, fade(rgb(CYAN), 0.7));
     }
-    gfx::additive(|| gfx::glow(x, y, r * 2.2, fade(c, 0.18)));
+    gfx::light(x, y, r * 2.2, fade(c, 0.18));
     match kind {
         Enemy::Drone => {
             let pts = [(x, y + r), (x + r * 0.8, y - r * 0.6), (x, y - r * 0.3), (x - r * 0.8, y - r * 0.6)];
@@ -260,7 +260,7 @@ pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool)
 pub fn boss(x: f32, y: f32, radius: f32, spin: f32, flash: f32, phase: u32, accent: u32, time: f32) {
     let c = mix(rgb(accent), rgb(0xFFFFFF), flash);
     let body = mix(rgb(0x16082A), rgb(accent), 0.3);
-    gfx::additive(|| gfx::glow(x, y, radius * 3.0, fade(c, 0.20 + 0.05 * (time * 3.0).sin())));
+    gfx::light(x, y, radius * 3.0, fade(c, 0.20 + 0.05 * (time * 3.0).sin()));
     let arms = 6 + phase * 2;
     gfx::transformed(x, y, spin.to_degrees() * 40.0, 1.0, 1.0, || {
         for i in 0..arms {
@@ -306,7 +306,7 @@ pub fn shot(gun: Gun, x: f32, y: f32, vx: f32, vy: f32, crit: bool, side: bool) 
             gfx::circle(x, y, 1.7, rgb(0xFFFFFF));
         }
         Gun::Cannon | Gun::Burst => {
-            gfx::additive(|| gfx::glow(x, y, 9.0, fade(rgb(ORANGE), 0.6)));
+            gfx::light(x, y, 9.0, fade(rgb(ORANGE), 0.6));
             gfx::circle(x, y, 5.0, rgb(ORANGE));
             gfx::circle(x, y, 2.6, rgb(0xFFFFFF));
         }
@@ -340,7 +340,7 @@ pub fn bullet(kind: crate::game::BulletKind, x: f32, y: f32, radius: f32, age: f
         B::Curve => (rgb(0x8CFFE0), rgb(GREEN)),
     };
     let pulse = 0.85 + 0.15 * (age * 14.0).sin();
-    gfx::additive(|| gfx::glow(x, y, radius * 2.6, fade(edge, 0.35 * pulse)));
+    gfx::light(x, y, radius * 2.6, fade(edge, 0.35 * pulse));
     match kind {
         B::Needle => {
             gfx::circle(x, y, radius * 0.8, core);
@@ -368,7 +368,7 @@ pub fn pickup(x: f32, y: f32, loot: crate::game::Loot, age: f32) {
     let bob = (age * 4.0).sin() * 1.5;
     match loot {
         Loot::Shard(_) => {
-            gfx::additive(|| gfx::glow(x, y + bob, 8.0, fade(rgb(CYAN), 0.4)));
+            gfx::light(x, y + bob, 8.0, fade(rgb(CYAN), 0.4));
             gfx::transformed(x, y + bob, age * 120.0, 1.0, 1.0, || {
                 let pts = [(0.0, -4.5), (3.2, 0.0), (0.0, 4.5), (-3.2, 0.0)];
                 gfx::poly_fill(&pts, rgb(CYAN));
@@ -377,7 +377,7 @@ pub fn pickup(x: f32, y: f32, loot: crate::game::Loot, age: f32) {
         }
         Loot::Module(m) => {
             let c = rarity_color(m.rarity);
-            gfx::additive(|| gfx::glow(x, y + bob, 16.0, fade(c, 0.5)));
+            gfx::light(x, y + bob, 16.0, fade(c, 0.5));
             gfx::rrect(x - 7.0, y - 7.0 + bob, 14.0, 14.0, 3.0, mix(rgb(INK), c, 0.4));
             gfx::rrect_lines(x - 7.0, y - 7.0 + bob, 14.0, 14.0, 3.0, 1.6, c);
             gfx::circle(x, y + bob, 2.6, rgb(0xFFFFFF));
@@ -407,7 +407,9 @@ pub fn panel(x: f32, y: f32, w: f32, h: f32, accent: u32, alpha: f32) {
 pub fn button(x: f32, y: f32, w: f32, h: f32, label: &str, focused: bool, accent: u32, size: f32) {
     let a = rgb(accent);
     if focused {
-        gfx::additive(|| gfx::glow(x + w / 2.0, y + h / 2.0, w * 0.55, fade(a, 0.16)));
+        gfx::light(x + w / 2.0, y + h / 2.0, w * 0.55, fade(a, 0.16));
+        // The halo sits under the plate, as it did when it was drawn here.
+        gfx::flush_lights();
         gfx::rrect(x, y, w, h, 8.0, fade(mix(rgb(PANEL), a, 0.28), 0.95));
         gfx::rrect_lines(x, y, w, h, 8.0, 2.2, a);
     } else {

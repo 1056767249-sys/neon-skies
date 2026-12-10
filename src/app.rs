@@ -153,9 +153,6 @@ pub struct App {
     pub seed: u64,
     /// The drawing budget in use, when the player leaves it to the game.
     auto_level: u8,
-    /// The lowest budget that has already proved too slow here, so the game
-    /// does not climb back into the same stutter.
-    quality_floor: u8,
     /// Seconds and frames since the budget was last looked at.
     probe: f32,
     probe_frames: u32,
@@ -206,7 +203,6 @@ impl App {
                 // settings, and "auto" is one of the choices there.
                 _ => gfx::HIGH,
             },
-            quality_floor: 0,
             probe: 0.0,
             probe_frames: 0,
             slow_windows: 0,
@@ -291,20 +287,22 @@ impl App {
             }
             return;
         }
+        // A device that cannot hold the top budget gives up the expensive
+        // sparkle, never the picture: the glow, the stars and the grid are
+        // what the game looks like, so the floor stops at medium.
+        let floor = gfx::MEDIUM;
         if each > 0.021 {
             self.slow_windows += 1;
             self.fast_windows = 0;
-            if self.slow_windows >= 2 && self.auto_level < gfx::LOW {
+            if self.slow_windows >= 3 && self.auto_level < floor {
                 self.auto_level += 1;
-                // Remember that this device could not hold the one above.
-                self.quality_floor = self.auto_level;
                 self.slow_windows = 0;
                 gfx::set_quality(self.auto_level);
             }
         } else if each < 0.0175 {
             self.fast_windows += 1;
             self.slow_windows = 0;
-            if self.fast_windows >= 8 && self.auto_level > self.quality_floor {
+            if self.fast_windows >= 8 && self.auto_level > gfx::HIGH {
                 self.auto_level -= 1;
                 self.fast_windows = 0;
                 gfx::set_quality(self.auto_level);
@@ -904,11 +902,9 @@ impl App {
                     // Auto, then the three fixed budgets, round again.
                     self.save.quality = (self.save.quality + 1) % 4;
                     if self.save.quality != 0 {
-                        self.quality_floor = 0;
                         self.auto_level = (self.save.quality - 1).min(gfx::LOW);
                         gfx::set_quality(self.auto_level);
                     } else {
-                        self.quality_floor = 0;
                         self.slow_windows = 0;
                         self.fast_windows = 0;
                     }
