@@ -77,12 +77,21 @@ impl Backdrop {
     pub fn draw(&self, view: &gfx::View, sector: Sector, flash: f32) {
         let (top, bottom) = sector.sky();
         let accent = sector.accent();
+        let quality = gfx::quality();
         gfx::grad_v(0.0, 0.0, view.w, view.h, rgb(top), rgb(bottom));
         // A soft band of the sector's colour behind the playfield.
-        gfx::additive(|| {
-            gfx::glow(view.fx + gfx::FIELD_W / 2.0, view.h * 0.42, 260.0, fade(rgb(accent), 0.10 + flash * 0.06));
-        });
-        for s in &self.stars {
+        if quality < gfx::LOW {
+            gfx::additive(|| {
+                gfx::glow(view.fx + gfx::FIELD_W / 2.0, view.h * 0.42, 260.0, fade(rgb(accent), 0.10 + flash * 0.06));
+            });
+        }
+        // Seventy stars are seventy draw calls, so the sky thins out first.
+        let stars = match quality {
+            gfx::HIGH => self.stars.len(),
+            gfx::MEDIUM => 22,
+            _ => 0,
+        };
+        for s in self.stars.iter().take(stars) {
             let y = (s.y + self.scroll * s.speed * 0.12).fract() * view.h;
             let x = s.x * view.w;
             let twinkle = 0.55 + 0.45 * ((self.scroll * 2.0 + s.x * 40.0).sin());
@@ -92,17 +101,21 @@ impl Backdrop {
         let fx = view.fx;
         gfx::rect(fx, 0.0, gfx::FIELD_W, view.h, fade(rgb(INK), 0.55));
         let grid = fade(rgb(accent), 0.10);
-        let step = 40.0;
-        let off = (self.scroll * 40.0).rem_euclid(step);
-        let mut y = -step + off;
-        while y < view.h {
-            gfx::line(fx, y, fx + gfx::FIELD_W, y, 1.0, grid);
-            y += step;
-        }
-        let mut x = fx;
-        while x <= fx + gfx::FIELD_W {
-            gfx::line(x, 0.0, x, view.h, 1.0, grid);
-            x += step;
+        // The grid is a couple of dozen lines; at the lowest budget the
+        // field keeps only its edges.
+        let step = if quality == gfx::MEDIUM { 80.0 } else { 40.0 };
+        if quality < gfx::LOW {
+            let off = (self.scroll * 40.0).rem_euclid(step);
+            let mut y = -step + off;
+            while y < view.h {
+                gfx::line(fx, y, fx + gfx::FIELD_W, y, 1.0, grid);
+                y += step;
+            }
+            let mut x = fx;
+            while x <= fx + gfx::FIELD_W {
+                gfx::line(x, 0.0, x, view.h, 1.0, grid);
+                x += step;
+            }
         }
         gfx::line(fx, 0.0, fx, view.h, 2.0, fade(rgb(accent), 0.6));
         gfx::line(fx + gfx::FIELD_W, 0.0, fx + gfx::FIELD_W, view.h, 2.0, fade(rgb(accent), 0.6));

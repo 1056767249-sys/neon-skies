@@ -7,7 +7,7 @@ use crate::audio::{Audio, Sfx, Track};
 use crate::data::{self, Owned};
 use crate::fx::Fx;
 use crate::game::{Battle, Event, Fit, Phase, Run, SideKind};
-use crate::gfx::rgb;
+use crate::gfx::{self, rgb};
 use crate::input::{Controls, Pad};
 use crate::levels::{self, Kind, Sector};
 use crate::rng::Rng;
@@ -77,16 +77,18 @@ pub enum SettingsItem {
     Music,
     Sfx,
     Shake,
+    Quality,
     Reset,
     Back,
 }
 
 impl SettingsItem {
-    pub const ALL: [SettingsItem; 6] = [
+    pub const ALL: [SettingsItem; 7] = [
         SettingsItem::Language,
         SettingsItem::Music,
         SettingsItem::Sfx,
         SettingsItem::Shake,
+        SettingsItem::Quality,
         SettingsItem::Reset,
         SettingsItem::Back,
     ];
@@ -149,11 +151,25 @@ pub struct App {
     pub down_time: f32,
     /// The seed every stage of this run is built from.
     pub seed: u64,
+    /// The drawing budget in use, when the player leaves it to the game.
+    auto_level: u8,
+    /// The lowest budget that has already proved too slow here, so the game
+    /// does not climb back into the same stutter.
+    quality_floor: u8,
+    /// Seconds and frames since the budget was last looked at.
+    probe: f32,
+    probe_frames: u32,
+    /// How many windows in a row were too slow, or comfortably fast.
+    slow_windows: u32,
+    fast_windows: u32,
+    /// The frame rate last measured, for the settings screen.
+    pub fps: f32,
 }
 
 impl App {
     pub fn new(save: Save, audio: Audio) -> App {
         let lang = save.language();
+        let save_quality = save.quality;
         let mut fx = Fx::default();
         fx.shake_enabled = save.shake;
         let mut app = App {
@@ -180,7 +196,24 @@ impl App {
             hangar_ship: 0,
             down_time: 0.0,
             seed: 0x5EED_1234_ABCD_0001,
+            auto_level: match save_quality {
+                1 => gfx::HIGH,
+                2 => gfx::MEDIUM,
+                3 => gfx::LOW,
+                // Everything drawn, on every machine. The game is made
+                // cheap enough to hold that on a handheld; a player who
+                // wants a lighter picture can pick a lower budget in the
+                // settings, and "auto" is one of the choices there.
+                _ => gfx::HIGH,
+            },
+            quality_floor: 0,
+            probe: 0.0,
+            probe_frames: 0,
+            slow_windows: 0,
+            fast_windows: 0,
+            fps: 0.0,
         };
+        gfx::set_quality(app.auto_level);
         app.audio.music_volume = app.save.music;
         app.audio.sfx_volume = app.save.sfx;
         app.hangar_ship = data::SHIPS.iter().position(|s| s.id == app.save.ship).unwrap_or(0);
@@ -235,6 +268,52 @@ impl App {
     }
 
     // ---- The frame ------------------------------------------------------
+
+    /// Chooses how much the frame may draw. A window of frames that costs
+    /// too much steps the budget down for good; a long stretch that is
+    /// comfortable lets it climb back, never past the point that stuttered.
+    pub fn watch_frame(&mut self, dt: f32) {
+        self.probe += dt;
+        self.probe_frames += 1;
+        if self.probe < 0.5 {
+            return;
+        }
+        let each = self.probe / self.probe_frames as f32;
+        self.probe = 0.0;
+        self.probe_frames = 0;
+        self.fps = if each > 0.0 { 1.0 / each } else { 0.0 };
+        // The player's own choice wins over all of this.
+        if self.save.quality != 0 {
+            let level = (self.save.quality - 1).min(gfx::LOW);
+            if level != self.auto_level {
+                self.auto_level = level;
+                gfx::set_quality(level);
+            }
+            return;
+        }
+        if each > 0.021 {
+            self.slow_windows += 1;
+            self.fast_windows = 0;
+            if self.slow_windows >= 2 && self.auto_level < gfx::LOW {
+                self.auto_level += 1;
+                // Remember that this device could not hold the one above.
+                self.quality_floor = self.auto_level;
+                self.slow_windows = 0;
+                gfx::set_quality(self.auto_level);
+            }
+        } else if each < 0.0175 {
+            self.fast_windows += 1;
+            self.slow_windows = 0;
+            if self.fast_windows >= 8 && self.auto_level > self.quality_floor {
+                self.auto_level -= 1;
+                self.fast_windows = 0;
+                gfx::set_quality(self.auto_level);
+            }
+        } else {
+            self.slow_windows = 0;
+            self.fast_windows = 0;
+        }
+    }
 
     pub fn update(&mut self, dt: f32, c: &Controls) {
         self.time += dt;
@@ -816,6 +895,23 @@ impl App {
             SettingsItem::Shake => {
                 if c.pressed(Pad::A) || step != 0.0 {
                     self.save.shake = !self.save.shake;
+                    self.save.store();
+                    self.audio.play(Sfx::UiOk);
+                }
+            }
+            SettingsItem::Quality => {
+                if c.pressed(Pad::A) || c.pressed(Pad::Left) || c.pressed(Pad::Right) {
+                    // Auto, then the three fixed budgets, round again.
+                    self.save.quality = (self.save.quality + 1) % 4;
+                    if self.save.quality != 0 {
+                        self.quality_floor = 0;
+                        self.auto_level = (self.save.quality - 1).min(gfx::LOW);
+                        gfx::set_quality(self.auto_level);
+                    } else {
+                        self.quality_floor = 0;
+                        self.slow_windows = 0;
+                        self.fast_windows = 0;
+                    }
                     self.save.store();
                     self.audio.play(Sfx::UiOk);
                 }

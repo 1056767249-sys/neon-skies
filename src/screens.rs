@@ -653,18 +653,19 @@ fn settings(app: &App, view: &View, c: &Controls) {
     let cx = view.w / 2.0;
     gfx::text_glow(tr(app, text::SETTINGS), cx, 28.0, 26.0, rgb(0xFFFFFF), fade(rgb(art::VIOLET), 0.9), Align::Center);
     let (bx, bw) = (box_x(view), box_w(view));
-    art::panel(bx, 74.0, bw, 228.0, art::VIOLET, 1.0);
+    art::panel(bx, 70.0, bw, 232.0, art::VIOLET, 1.0);
     for (i, item) in SettingsItem::ALL.iter().enumerate() {
-        let y = 92.0 + i as f32 * 36.0;
+        let y = 86.0 + i as f32 * 32.0;
         let sel = app.cursor == i;
         if sel {
-            gfx::rrect(bx + 8.0, y - 6.0, bw - 16.0, 30.0, 6.0, fade(rgb(art::VIOLET), 0.22));
+            gfx::rrect(bx + 8.0, y - 5.0, bw - 16.0, 28.0, 6.0, fade(rgb(art::VIOLET), 0.22));
         }
         let label = match item {
             SettingsItem::Language => tr(app, text::LANGUAGE),
             SettingsItem::Music => tr(app, text::MUSIC),
             SettingsItem::Sfx => tr(app, text::SFX),
             SettingsItem::Shake => tr(app, text::SHAKE),
+            SettingsItem::Quality => tr(app, text::QUALITY),
             SettingsItem::Reset => tr(app, text::RESET_SAVE),
             SettingsItem::Back => tr(app, text::BACK),
         };
@@ -680,12 +681,34 @@ fn settings(app: &App, view: &View, c: &Controls) {
                 let v = if app.save.shake { tr(app, text::ON) } else { tr(app, text::OFF) };
                 gfx::text(v, bx + bw - 24.0, y, 15.0, rgb(if app.save.shake { art::GREEN } else { art::DIM }), Align::Right);
             }
+            SettingsItem::Quality => {
+                let (v, c) = match app.save.quality {
+                    1 => (tr(app, text::Q_HIGH), art::GREEN),
+                    2 => (tr(app, text::Q_MEDIUM), art::YELLOW),
+                    3 => (tr(app, text::Q_LOW), art::DIM),
+                    _ => (tr(app, text::Q_AUTO), art::CYAN),
+                };
+                gfx::text(v, bx + bw - 24.0, y, 15.0, rgb(c), Align::Right);
+            }
             _ => {}
         }
     }
+    // What the game is actually managing, so a slow device can be told
+    // apart from a slow setting.
+    let level = match gfx::quality() {
+        gfx::HIGH => tr(app, text::Q_HIGH),
+        gfx::MEDIUM => tr(app, text::Q_MEDIUM),
+        _ => tr(app, text::Q_LOW),
+    };
+    let line = if app.fps > 0.0 {
+        format!("{:.0} fps   ·   {} {}", app.fps, tr(app, text::QUALITY), level)
+    } else {
+        format!("{} {}", tr(app, text::QUALITY), level)
+    };
+    gfx::text(&line, cx, 308.0, 12.0, rgb(art::DIM), Align::Center);
     if app.confirm_reset {
-        art::panel(cx - 160.0, 316.0, 320.0, 74.0, art::RED, 1.0);
-        gfx::text(tr(app, text::RESET_ASK), cx, 330.0, 15.0, rgb(0xFFFFFF), Align::Center);
+        art::panel(cx - 160.0, 330.0, 320.0, 74.0, art::RED, 1.0);
+        gfx::text(tr(app, text::RESET_ASK), cx, 344.0, 15.0, rgb(0xFFFFFF), Align::Center);
         let line = format!(
             "{} {}  ·  {} {}",
             c.key_label(Pad::A),
@@ -693,6 +716,6 @@ fn settings(app: &App, view: &View, c: &Controls) {
             c.key_label(Pad::B),
             tr(app, text::CANCEL)
         );
-        gfx::text(&line, cx, 360.0, 12.0, rgb(art::DIM), Align::Center);
+        gfx::text(&line, cx, 374.0, 12.0, rgb(art::DIM), Align::Center);
     }
 }

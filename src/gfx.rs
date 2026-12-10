@@ -7,7 +7,7 @@
 //! simply gets more width. Text atlases are rasterized at the window's pixel
 //! size, so letters stay crisp however large the window is.
 
-use raylib_sys::{self as ffi, Camera2D, Color, Font, Rectangle, Vector2};
+use raylib_sys::{self as ffi, Camera2D, Color, Font, Image, Rectangle, Texture2D, Vector2};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::CString;
@@ -84,8 +84,48 @@ pub struct View {
     pub fy: f32,
 }
 
+/// How much a frame may draw. A small handheld spends its time on blended
+/// pixels and draw calls, so the game steps down here when frames get long.
+pub const HIGH: u8 = 0;
+pub const MEDIUM: u8 = 1;
+pub const LOW: u8 = 2;
+
 thread_local! {
     static FONTS: RefCell<Fonts> = RefCell::new(Fonts::default());
+    static QUALITY: std::cell::Cell<u8> = const { std::cell::Cell::new(HIGH) };
+    /// Widths already measured, so a label drawn every frame is measured
+    /// once rather than sixty times a second.
+    static WIDTHS: RefCell<Vec<(i32, String, f32)>> = RefCell::new(Vec::new());
+    /// Draw calls issued since the last reset, for the frame budget.
+    static DRAWS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one draw call.
+fn drawn(n: u32) {
+    DRAWS.with(|d| d.set(d.get() + n));
+}
+
+/// Draw calls issued since [`reset_draws`].
+pub fn draws() -> u32 {
+    DRAWS.with(|d| d.get())
+}
+
+pub fn reset_draws() {
+    DRAWS.with(|d| d.set(0));
+}
+
+/// Sets this frame's drawing budget.
+pub fn set_quality(q: u8) {
+    QUALITY.with(|c| c.set(q.min(LOW)));
+}
+
+pub fn quality() -> u8 {
+    QUALITY.with(|c| c.get())
+}
+
+/// Whether the frame can afford decoration that is only there to shine.
+pub fn effects() -> bool {
+    quality() < LOW
 }
 
 /// The drawing area in window pixels and the display's pixel density. On
@@ -146,6 +186,7 @@ pub fn letterbox(view: View, c: Color) {
     let (w, h) = (view.w * view.zoom, view.h * view.zoom);
     let r = |x: f32, y: f32, w: f32, h: f32| unsafe {
         if w > 0.0 && h > 0.0 {
+            drawn(1);
             ffi::DrawRectangleRec(Rectangle { x, y, width: w, height: h }, c);
         }
     };
@@ -158,15 +199,22 @@ pub fn letterbox(view: View, c: Color) {
 // ---- Shapes ------------------------------------------------------------
 
 pub fn rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
+    drawn(1);
     unsafe { ffi::DrawRectangleRec(Rectangle { x, y, width: w, height: h }, c) }
 }
 
 fn segs(r: f32) -> i32 {
-    ((r / 1.5) as i32).clamp(6, 24)
+    let most = if quality() == HIGH { 24 } else { 10 };
+    ((r / 1.5) as i32).clamp(6, most)
 }
 
 pub fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
     if w <= 0.0 || h <= 0.0 || c.a == 0 {
+        return;
+    }
+    drawn(1);
+    if quality() == LOW {
+        unsafe { ffi::DrawRectangleRec(Rectangle { x, y, width: w, height: h }, c) };
         return;
     }
     let roundness = (2.0 * r / w.min(h)).min(1.0);
@@ -178,15 +226,37 @@ pub fn rrect_lines(x: f32, y: f32, w: f32, h: f32, r: f32, thick: f32, c: Color)
         return;
     }
     let (x, y, w, h) = (x + thick / 2.0, y + thick / 2.0, w - thick, h - thick);
+    drawn(1);
+    if quality() == LOW {
+        unsafe {
+            let rect = Rectangle { x: x + thick / 2.0, y: y + thick / 2.0, width: w - thick, height: h - thick };
+            ffi::DrawRectangleLinesEx(rect, thick, c)
+        };
+        return;
+    }
     let roundness = (2.0 * (r - thick / 2.0).max(0.5) / w.min(h)).min(1.0);
     unsafe { ffi::DrawRectangleRoundedLinesEx(Rectangle { x, y, width: w, height: h }, roundness, segs(r), thick, c) }
 }
 
 pub fn circle(x: f32, y: f32, r: f32, c: Color) {
-    if r <= 0.0 {
+    // Under a pixel across it reads as nothing but costs a draw call.
+    if r <= 0.0 || (quality() > HIGH && r < 0.75) {
         return;
     }
-    unsafe { ffi::DrawCircleV(v(x, y), r, c) }
+    // Bigger than a sprite can hold crisply, the circle is drawn as one.
+    if r >= 1.2 && r <= 28.0 {
+        if let Some(tex) = SPRITES.with(|s| s.borrow().dot) {
+            quad(tex, x - r, y - r, r * 2.0, r * 2.0, c);
+            return;
+        }
+    }
+    drawn(1);
+    if quality() == HIGH {
+        unsafe { ffi::DrawCircleV(v(x, y), r, c) };
+    } else {
+        let segments = segs(r * 2.0).max(6);
+        unsafe { ffi::DrawCircleSector(v(x, y), r, 0.0, 360.0, segments, c) };
+    }
 }
 
 /// A ring between two radii, from `a0` to `a1` degrees (0 is right, clockwise on screen).
@@ -194,10 +264,12 @@ pub fn ring(x: f32, y: f32, r0: f32, r1: f32, a0: f32, a1: f32, c: Color) {
     if r1 <= r0 || c.a == 0 {
         return;
     }
+    drawn(1);
     unsafe { ffi::DrawRing(v(x, y), r0, r1, a0, a1, segs(r1) * 2, c) }
 }
 
 pub fn line(x1: f32, y1: f32, x2: f32, y2: f32, thick: f32, c: Color) {
+    drawn(1);
     unsafe { ffi::DrawLineEx(v(x1, y1), v(x2, y2), thick, c) }
 }
 
@@ -205,29 +277,67 @@ pub fn line(x1: f32, y1: f32, x2: f32, y2: f32, thick: f32, c: Color) {
 pub fn tri(a: (f32, f32), b: (f32, f32), c: (f32, f32), col: Color) {
     let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
     let (b, c) = if cross > 0.0 { (c, b) } else { (b, c) };
+    drawn(1);
     unsafe { ffi::DrawTriangle(v(a.0, a.1), v(b.0, b.1), v(c.0, c.1), col) }
 }
 
-/// A closed outline through `pts`, drawn as thick lines.
+/// A closed outline through `pts`. At the higher budgets every edge is a
+/// thick line; below that the whole outline is one strip, which is a single
+/// draw call and a thinner line.
 pub fn poly_line(pts: &[(f32, f32)], thick: f32, c: Color) {
-    for i in 0..pts.len() {
-        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-        line(a.0, a.1, b.0, b.1, thick, c);
+    if pts.len() < 2 || c.a == 0 {
+        return;
     }
+    if quality() == HIGH || pts.len() > 22 {
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            line(a.0, a.1, b.0, b.1, thick, c);
+        }
+        return;
+    }
+    let mut buf = [v(0.0, 0.0); 24];
+    for (i, p) in pts.iter().enumerate() {
+        buf[i] = v(p.0, p.1);
+    }
+    buf[pts.len()] = v(pts[0].0, pts[0].1);
+    drawn(1);
+    unsafe { ffi::DrawLineStrip(buf.as_ptr(), pts.len() as i32 + 1, c) };
 }
 
-/// A filled convex polygon, as a fan from its first point.
+/// A filled polygon, as a fan from its first point. One draw call rather
+/// than one per triangle: a hull is eight of them, and an enemy on a small
+/// screen cannot afford eight.
 pub fn poly_fill(pts: &[(f32, f32)], c: Color) {
-    for i in 1..pts.len().saturating_sub(1) {
-        tri(pts[0], pts[i], pts[i + 1], c);
+    if pts.len() < 3 || c.a == 0 {
+        return;
+    }
+    // The game's shapes are small; anything longer takes the slow path.
+    let mut buf = [v(0.0, 0.0); 24];
+    if pts.len() <= buf.len() {
+        for (i, p) in pts.iter().enumerate() {
+            buf[i] = v(p.0, p.1);
+        }
+        drawn(1);
+        unsafe { ffi::DrawTriangleFan(buf.as_ptr(), pts.len() as i32, c) };
+    } else {
+        for i in 1..pts.len() - 1 {
+            tri(pts[0], pts[i], pts[i + 1], c);
+        }
     }
 }
 
 /// A soft round light that fades to nothing at `r`.
 pub fn glow(x: f32, y: f32, r: f32, c: Color) {
-    if r <= 0.0 || c.a == 0 {
+    // The cheapest thing to lose: a wide, blended disc of pixels that is
+    // only there to look warm.
+    if r <= 0.0 || c.a == 0 || quality() == LOW {
         return;
     }
+    if let Some(tex) = SPRITES.with(|s| s.borrow().light) {
+        quad(tex, x - r, y - r, r * 2.0, r * 2.0, c);
+        return;
+    }
+    drawn(1);
     unsafe { ffi::DrawCircleGradient(v(x, y), r, c, fade(c, 0.0)) }
 }
 
@@ -235,6 +345,7 @@ pub fn grad_v(x: f32, y: f32, w: f32, h: f32, top: Color, bottom: Color) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
+    drawn(1);
     unsafe { ffi::DrawRectangleGradientEx(Rectangle { x, y, width: w, height: h }, top, bottom, bottom, top) }
 }
 
@@ -242,7 +353,97 @@ pub fn grad_h(x: f32, y: f32, w: f32, h: f32, left: Color, right: Color) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
+    drawn(1);
     unsafe { ffi::DrawRectangleGradientEx(Rectangle { x, y, width: w, height: h }, left, left, right, right) }
+}
+
+// ---- Sprites -----------------------------------------------------------
+//
+// A soft light and a round dot, built once from pixels. Drawing them as
+// quads turns a glow or a bullet from a fan of triangles into one textured
+// square: the same picture, a fraction of the vertices, which is what a
+// handheld's processor feels.
+
+#[derive(Default)]
+struct Sprites {
+    light: Option<Texture2D>,
+    dot: Option<Texture2D>,
+}
+
+thread_local! {
+    static SPRITES: RefCell<Sprites> = RefCell::new(Sprites::default());
+}
+
+/// Builds the sprites. Call once the window is open; until then, and in
+/// tests, the geometric versions are used.
+pub fn init() {
+    SPRITES.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.light.is_some() {
+            return;
+        }
+        s.light = Some(texture(&radial(128), 128));
+        s.dot = Some(texture(&disc(64), 64));
+    });
+}
+
+fn texture(pixels: &[u8], size: i32) -> Texture2D {
+    let mut data = pixels.to_vec();
+    let image = Image {
+        data: data.as_mut_ptr() as *mut std::ffi::c_void,
+        width: size,
+        height: size,
+        mipmaps: 1,
+        format: ffi::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32,
+    };
+    unsafe {
+        let tex = ffi::LoadTextureFromImage(image);
+        ffi::SetTextureFilter(tex, ffi::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
+        tex
+    }
+}
+
+/// White, fading to nothing at the rim at the same rate the old gradient
+/// did, so a glow looks the same.
+fn radial(size: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(size * size * 4);
+    let half = (size as f32 - 1.0) / 2.0;
+    for y in 0..size {
+        for x in 0..size {
+            let d = ((x as f32 - half).hypot(y as f32 - half) / half).min(1.0);
+            out.extend_from_slice(&[255, 255, 255, ((1.0 - d) * 255.0) as u8]);
+        }
+    }
+    out
+}
+
+/// A white disc with a soft edge, so a bullet stays round at any size.
+fn disc(size: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(size * size * 4);
+    let half = (size as f32 - 1.0) / 2.0;
+    for y in 0..size {
+        for x in 0..size {
+            let d = (x as f32 - half).hypot(y as f32 - half);
+            let a = ((half - d) / 1.5).clamp(0.0, 1.0);
+            out.extend_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
+        }
+    }
+    out
+}
+
+/// `tex` filling `(x, y)` with size `(w, h)`, tinted.
+fn quad(tex: Texture2D, x: f32, y: f32, w: f32, h: f32, tint: Color) {
+    drawn(1);
+    unsafe {
+        ffi::DrawTexturePro(
+            tex,
+            Rectangle { x: 0.0, y: 0.0, width: tex.width as f32, height: tex.height as f32 },
+            Rectangle { x, y, width: w, height: h },
+            v(0.0, 0.0),
+            0.0,
+            tint,
+        )
+    };
 }
 
 /// Draws what `f` draws moved to `(x, y)`, turned by `deg` and scaled.
@@ -326,6 +527,7 @@ impl Fonts {
                 }
             }
             self.px = px;
+            WIDTHS.with(|c| c.borrow_mut().clear());
         }
         let system = self.system.clone();
         for (&size, a) in self.atlases.iter_mut() {
@@ -340,14 +542,20 @@ impl Fonts {
     }
 
     /// The font for `size` logical pixels holding `s`'s characters, as far as
-    /// it can this frame.
-    fn get(&mut self, size: f32, s: &str) -> Font {
+    /// it can this frame, with the pixel size it is rasterized at. `whole` is
+    /// true when the atlas already holds every character of `s`, so a width
+    /// measured against it can be trusted.
+    fn get(&mut self, size: f32, s: &str) -> (Font, i32, bool) {
         let px = ((size * self.px / 2.0).round() as i32 * 2).clamp(8, 240);
         let a =
             self.atlases.entry(px).or_insert_with(|| Atlas { chars: (32..127).collect(), font: None, dirty: false });
+        let mut whole = a.font.is_some();
         for ch in s.chars() {
             if a.chars.insert(ch as i32) {
                 a.dirty = true;
+                // A glyph the atlas is missing measures as a gap, so this
+                // string's width cannot be remembered yet.
+                whole = false;
             }
         }
         // A new atlas loads at once; one that gained characters is rebuilt
@@ -356,16 +564,42 @@ impl Fonts {
             let system = self.system.clone();
             a.font = Some(load(px, &a.chars, system.as_ref()));
             a.dirty = false;
+            whole = true;
         }
-        a.font.unwrap()
+        (a.font.unwrap(), px, whole)
     }
+}
+
+/// The width of `s`, from the cache when it has been measured before. Only
+/// a measurement made against a complete atlas is remembered, since a width
+/// taken before the glyphs existed is wrong for good.
+fn measured(px: i32, s: &str, size: f32, c: &CString, font: Font, whole: bool) -> f32 {
+    if whole {
+        let known = WIDTHS.with(|w| {
+            w.borrow().iter().rev().find(|(at, text, _)| *at == px && text == s).map(|(_, _, w)| *w)
+        });
+        if let Some(w) = known {
+            return w;
+        }
+    }
+    let w = unsafe { ffi::MeasureTextEx(font, c.as_ptr(), size, 0.0).x };
+    if whole {
+        WIDTHS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 256 {
+                cache.remove(0);
+            }
+            cache.push((px, s.to_string(), w));
+        });
+    }
+    w
 }
 
 pub fn measure(s: &str, size: f32) -> f32 {
     let Ok(c) = CString::new(s) else { return 0.0 };
     FONTS.with(|f| {
-        let font = f.borrow_mut().get(size, s);
-        unsafe { ffi::MeasureTextEx(font, c.as_ptr(), size, 0.0).x }
+        let (font, px, whole) = f.borrow_mut().get(size, s);
+        measured(px, s, size, &c, font, whole)
     })
 }
 
@@ -376,14 +610,15 @@ pub fn text(s: &str, x: f32, y: f32, size: f32, color: Color, align: Align) -> f
     }
     let Ok(c) = CString::new(s) else { return 0.0 };
     FONTS.with(|f| {
-        let font = f.borrow_mut().get(size, s);
+        let (font, px, whole) = f.borrow_mut().get(size, s);
+        let w = measured(px, s, size, &c, font, whole);
         unsafe {
-            let w = ffi::MeasureTextEx(font, c.as_ptr(), size, 0.0).x;
             let x = match align {
                 Align::Left => x,
                 Align::Center => x - w / 2.0,
                 Align::Right => x - w,
             };
+            drawn(1);
             ffi::DrawTextEx(font, c.as_ptr(), v(x, y), size, 0.0, color);
             w
         }
@@ -392,8 +627,16 @@ pub fn text(s: &str, x: f32, y: f32, size: f32, color: Color, align: Align) -> f
 
 /// Text with a soft dark outline, for titles and numbers over busy scenes.
 pub fn text_glow(s: &str, x: f32, y: f32, size: f32, color: Color, halo: Color, align: Align) -> f32 {
+    // Four passes of the same string are four draws; two still read as a halo.
     let d = (size * 0.06).max(0.8);
-    for (dx, dy) in [(-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d)] {
+    let offsets: &[(f32, f32)] = if quality() == HIGH {
+        &[(-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d)]
+    } else if quality() == MEDIUM {
+        &[(-d, -d), (d, d)]
+    } else {
+        &[]
+    };
+    for (dx, dy) in offsets {
         text(s, x + dx, y + dy, size, halo, align);
     }
     text(s, x, y, size, color, align)

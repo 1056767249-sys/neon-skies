@@ -66,6 +66,16 @@ pub struct Fx {
 /// handheld never slows down.
 const MAX_PARTICLES: usize = 420;
 
+/// How many may live at once: each one is a draw call, and a small screen
+/// has little room for either.
+fn cap() -> usize {
+    match crate::gfx::quality() {
+        crate::gfx::HIGH => MAX_PARTICLES,
+        crate::gfx::MEDIUM => 200,
+        _ => 80,
+    }
+}
+
 impl Fx {
     pub fn clear(&mut self) {
         self.particles.clear();
@@ -136,9 +146,10 @@ impl Fx {
     }
 
     fn push(&mut self, p: Particle) {
-        if self.particles.len() >= MAX_PARTICLES {
-            // Drop the oldest, which is the one least worth drawing.
-            self.particles.remove(0);
+        if self.particles.len() >= cap() {
+            // Drop the oldest, which is the one least worth drawing. The
+            // list has no order to keep, so the last takes its place.
+            self.particles.swap_remove(0);
         }
         self.particles.push(p);
     }
@@ -209,7 +220,13 @@ impl Fx {
 
     /// Draws every particle. `ox` and `oy` place the playfield on screen.
     pub fn draw(&self, ox: f32, oy: f32) {
+        let cheap = crate::gfx::quality() == crate::gfx::LOW;
         for p in &self.particles {
+            // At the lowest budget only what the eye follows: sparks and
+            // debris that say something happened.
+            if cheap && matches!(p.kind, Kind::Mote | Kind::Smoke) {
+                continue;
+            }
             let t = (p.life / p.max).clamp(0.0, 1.0);
             let (x, y) = (ox + p.x, oy + p.y);
             match p.kind {

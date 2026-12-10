@@ -42,6 +42,8 @@ pub struct Save {
     pub music: f32,
     pub sfx: f32,
     pub shake: bool,
+    /// The drawing budget: 0 picks it by itself, 1 high, 2 medium, 3 low.
+    pub quality: u8,
     /// Whether the opening cutscene has been seen.
     pub seen_intro: bool,
     /// The last write failed; shown to the player.
@@ -68,6 +70,7 @@ impl Default for Save {
             music: 0.7,
             sfx: 0.8,
             shake: true,
+            quality: 0,
             seen_intro: false,
             failed: false,
         }
@@ -125,6 +128,7 @@ impl Save {
                 "music" => self.music = v.parse::<f32>().unwrap_or(self.music).clamp(0.0, 1.0),
                 "sfx" => self.sfx = v.parse::<f32>().unwrap_or(self.sfx).clamp(0.0, 1.0),
                 "shake" => self.shake = v != "0",
+                "quality" => self.quality = v.parse().unwrap_or(self.quality).min(3),
                 "intro" => self.seen_intro = v == "1",
                 _ => {}
             }
@@ -171,6 +175,7 @@ impl Save {
         out.push_str(&format!("music {:.2}\n", self.music));
         out.push_str(&format!("sfx {:.2}\n", self.sfx));
         out.push_str(&format!("shake {}\n", self.shake as u8));
+        out.push_str(&format!("quality {}\n", self.quality));
         out.push_str(&format!("intro {}\n", self.seen_intro as u8));
         out
     }
