@@ -172,6 +172,10 @@ fn main() {
             let mut steps = 0;
             while left > 1e-4 && steps < cap {
                 let step = left.min(1.0 / 60.0);
+                // Only the first slice acts on this frame's presses: running
+                // the menu once per catch-up slice let one tap move the focus
+                // three or four rows on a device that cannot hold 60 fps.
+                controls.slice(steps == 0);
                 app.update(step, &controls);
                 left -= step;
                 steps += 1;

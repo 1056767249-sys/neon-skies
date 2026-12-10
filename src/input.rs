@@ -3,6 +3,7 @@
 //! state in a browser. The game never reads a key itself.
 
 use gizlet_device_input::{Button, Input};
+use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pad {
@@ -58,6 +59,10 @@ pub struct Controls {
     /// True when no real controller has ever been seen, so on-screen hints
     /// name the keyboard keys.
     keyboard_only: bool,
+    /// Whether this slice of the frame may act on a button edge. A slow frame
+    /// is caught up in several simulation slices, but a press happens once:
+    /// letting every slice see it turns one tap into three or four menu steps.
+    edges: Cell<bool>,
 }
 
 impl Controls {
@@ -71,11 +76,15 @@ impl Controls {
             pressed: [false; 14],
             previous: [false; 14],
             keyboard_only: true,
+            edges: Cell::new(true),
         }
     }
 
     /// Reads this frame's controls. `dt` drives the menu auto-repeat.
     pub fn poll(&mut self, time: f64, dt: f32) {
+        // A fresh poll starts a new frame, and the first slice of it owns the
+        // frame's button edges.
+        self.edges.set(true);
         self.frame = self.input.read(time, false);
         let all = [
             Pad::Up,
@@ -113,16 +122,29 @@ impl Controls {
         self.stick = if x.hypot(y) > 0.0 { (x, y) } else { (0.0, 0.0) };
     }
 
+    /// Opens a simulation slice of the frame being processed. Only the first
+    /// slice of a poll sees presses and auto-repeats; the rest get the held
+    /// state only, which is what flight and firing need. Returns whether this
+    /// slice is the first.
+    pub fn slice(&self, first: bool) -> bool {
+        self.edges.set(first);
+        first
+    }
+
     pub fn down(&self, b: Pad) -> bool {
         self.frame.mapped.down(b.button())
     }
 
     pub fn pressed(&self, b: Pad) -> bool {
-        self.pressed[b as usize]
+        self.edges.get() && self.pressed[b as usize]
     }
 
-    /// Pressed, or repeating while held: for menu directions.
+    /// Pressed, or repeating while held: for menu directions. Both are edge
+    /// events, so only the first slice of a frame sees them.
     pub fn nav(&self, b: Pad) -> bool {
+        if !self.edges.get() {
+            return false;
+        }
         self.pressed(b) || DIRS.iter().position(|d| *d == b).is_some_and(|i| self.repeat[i])
     }
 
@@ -201,7 +223,7 @@ fn repeat(held: f32, down: bool, dt: f32) -> (f32, bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::repeat;
+    use super::{repeat, Controls, Pad};
 
     /// Counts repeats over `frames` held frames, then one released frame.
     fn run(frames: usize) -> (usize, bool) {
@@ -226,5 +248,31 @@ mod tests {
     fn a_short_tap_does_not_repeat() {
         let (n, _) = run(3);
         assert_eq!(n, 0);
+    }
+
+    /// A slow frame is caught up in several slices. The tap that opened it
+    /// belongs to the first slice only, or the focus jumps that many rows.
+    #[test]
+    fn a_tap_is_seen_by_one_slice_only() {
+        let mut c = Controls::new();
+        c.pressed[Pad::A as usize] = true;
+        let seen = (0..4)
+            .filter(|i| {
+                c.slice(*i == 0);
+                c.pressed(Pad::A)
+            })
+            .count();
+        assert_eq!(seen, 1);
+    }
+
+    /// Holding a direction still flies the ship on every slice, since that is
+    /// held state rather than an edge.
+    #[test]
+    fn holding_is_not_an_edge() {
+        let c = Controls::new();
+        c.slice(false);
+        assert!(!c.pressed(Pad::A));
+        assert!(!c.nav(Pad::Down));
+        assert_eq!(c.movement(), (0.0, 0.0));
     }
 }
