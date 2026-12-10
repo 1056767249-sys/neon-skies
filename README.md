@@ -3,7 +3,7 @@
 A neon bullet-hell roguelite for Gizlet. You thread one fighter through 33
 stages of bullet-hell, stack weapon modules as they drop, spend shards on
 permanent talents, and break the final core. It is built for anyone who wants
-a tense arcade run on a handheld, a desktop or in a browser.
+a tense arcade run on a handheld or on a desktop.
 
 ## What is in the first release
 
@@ -25,6 +25,19 @@ a tense arcade run on a handheld, a desktop or in a browser.
 - **Art and sound**: everything is drawn and synthesized at runtime, so the
   package carries no image or audio files. Every gun, bullet pattern, kill and
   hit has its own sound, over four music tracks.
+
+## Platforms
+
+| Platform | Package | Built where |
+| --- | --- | --- |
+| Gizlet OS handhelds (R36S, R36MAX2) | `aarch64-unknown-linux-gnu`, `lite` | CI on `ubuntu-24.04-arm`, against Gizlet runtime 1's raylib |
+| Windows x64 | `x86_64-pc-windows-msvc`, `full` | CI on `windows-2025` |
+| macOS, Apple silicon and Intel | `aarch64-apple-darwin`, `x86_64-apple-darwin`, `full` | CI on `macos-26` |
+
+No web package yet. The game loop is a plain `while` loop, and emscripten needs
+`emscripten_set_main_loop` instead, plus a page and a storage-backed save, so
+the browser build is the next version's work rather than this one's. The
+project check warns about it; that is expected.
 
 ## Controls
 
@@ -104,7 +117,9 @@ one machine's own paths. It is not committed.
 | `src/fx.rs` | Particles, floating numbers, screen shake and flashes. |
 | `src/text.rs` | Every string, in Chinese and English. |
 | `src/rng.rs` | The seeded random numbers, so a stage is the same on every run. |
-| `scripts/` | `dev.sh`, `package.sh`, `pack.py`, `capture.sh`, `zig-cc`. |
+| `src/store.rs` | The Store's icon, cover and pattern tile, drawn by the same renderer. |
+| `store/` | The listing's art and the English and Chinese about pages. |
+| `scripts/` | `dev.sh`, `package.sh`, `pack.py`, `capture.sh`, `store-art.sh`, `zig-cc`. |
 
 ## Screens
 

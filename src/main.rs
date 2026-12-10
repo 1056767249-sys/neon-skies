@@ -10,8 +10,8 @@
 //! - `NEON_SKIES_MUTE=1`: start without sound.
 //! - `NEON_SKIES_CAPTURE=FILE.png` with `NEON_SKIES_SCENE` (`cutscene`,
 //!   `title`, `hangar`, `map`, `combat`, `boss`, `rift`, `upgrade`, `loot`,
-//!   `result`, `settings`) and `NEON_SKIES_LANG`: render one frame of that
-//!   scene to a PNG and exit.
+//!   `result`, `settings`, and the Store art `icon`, `cover`, `pattern`)
+//!   and `NEON_SKIES_LANG`: render one frame of that scene to a PNG and exit.
 
 mod app;
 mod art;
@@ -25,6 +25,7 @@ mod levels;
 mod rng;
 mod save;
 mod screens;
+mod store;
 mod text;
 
 use app::App;
@@ -70,6 +71,20 @@ fn main() {
         }
     }
 
+    // The Store's pattern tile needs no game around it: it is drawn into a
+    // transparent frame buffer and exported straight away, because window
+    // pixels are always opaque.
+    let store_scene = capture
+        .as_ref()
+        .and_then(|_| std::env::var("NEON_SKIES_SCENE").ok())
+        .filter(|name| store::is_scene(name));
+    if let (Some(path), Some("pattern")) = (capture.as_deref(), store_scene.as_deref()) {
+        let (tw, th) = unsafe { (ffi::GetScreenWidth(), ffi::GetScreenHeight()) };
+        store::write_tile(path, tw.max(1), th.max(1));
+        unsafe { ffi::CloseWindow() };
+        return;
+    }
+
     // Sound is a bonus: a device without audio still plays, and a
     // screenshot never opens the device at all.
     let audio = if capture.is_some() || std::env::var("NEON_SKIES_MUTE").is_ok_and(|v| v == "1") {
@@ -86,7 +101,7 @@ fn main() {
 
     let mut controls = input::Controls::new();
     let mut app = App::new(save, audio);
-    let mut frames_left = capture.as_ref().map(|_| setup_capture(&mut app));
+    let mut frames_left = capture.as_ref().map(|_| if store_scene.is_some() { 4 } else { setup_capture(&mut app) });
 
     let start = unsafe { ffi::GetTime() };
     while !unsafe { ffi::WindowShouldClose() } {
@@ -105,7 +120,10 @@ fn main() {
             ffi::ClearBackground(gfx::rgb(art::BG));
             ffi::BeginMode2D(gfx::camera(view, shake));
         }
-        screens::draw(&app, &view, &controls);
+        match &store_scene {
+            Some(scene) => store::draw(&view, scene, now as f32),
+            None => screens::draw(&app, &view, &controls),
+        }
         unsafe { ffi::EndMode2D() };
         gfx::letterbox(view, gfx::rgb(art::BG));
         if let (Some(path), Some(n)) = (&capture, &mut frames_left) {

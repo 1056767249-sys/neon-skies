@@ -17,7 +17,7 @@ screenshots = [
   "store/screenshots/03-boss.png",
   "store/screenshots/04-hangar.png",
   "store/screenshots/05-upgrade.png",
-  "store/screenshots/06-talents.png",
+  "store/screenshots/06-rift.png",
 ]
 
 [names]
@@ -69,8 +69,3 @@ entry = "bin/neon-skies"
 target = "x86_64-apple-darwin"
 tier = "full"
 entry = "bin/neon-skies"
-
-[[packages]]
-target = "wasm32-unknown-emscripten"
-tier = "full"
-entry = "index.html"
