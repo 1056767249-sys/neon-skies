@@ -12,8 +12,11 @@ a tense arcade run on a handheld or on a desktop.
   checkpoint, so a run starts from the sector you reached.
 - **Rift rooms**: a timed side dungeon for each sector that pays out weapon
   modules.
-- **Endless mode**: unlocked by breaking the final core; waves grow without
-  bound.
+- **Endless mode**: available from the title screen; waves grow without
+  bound and every third wave brings elites.
+- **Pressure**: every campaign stage runs at least eight waves of roughly
+  twice the old enemy count, with four extra enemy types and gold-ringed
+  elites that pay three times as much.
 - **10 fighters**: 3 to start with, the rest unlocked by clearing sectors or
   bought with shards. Each has its own gun and trait.
 - **Run growth**: 14 upgrades offered three at a time after each stage, and

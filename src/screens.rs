@@ -436,7 +436,7 @@ fn field(app: &App, view: &View, b: &Battle) {
         art::shot(s.gun, ox + s.x, oy + s.y, s.vx, s.vy, s.crit, s.side);
     }
     for e in &b.enemies {
-        art::enemy(e.kind, ox + e.x, oy + e.y, e.spin, (e.flash * 8.0).clamp(0.0, 1.0), e.shielded);
+        art::enemy(e.kind, ox + e.x, oy + e.y, e.spin, (e.flash * 8.0).clamp(0.0, 1.0), e.shielded, e.elite);
     }
     if let Some(boss) = &b.boss {
         let flash = (boss.flash * 8.0).clamp(0.0, 1.0);

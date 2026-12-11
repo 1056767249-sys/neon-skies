@@ -231,19 +231,32 @@ pub fn enemy_color(kind: Enemy) -> u32 {
         Enemy::Brute => 0xFF6B6B,
         Enemy::Warden => CYAN,
         Enemy::Splitter => GREEN,
+        Enemy::Lancer => 0x7DE3FF,
+        Enemy::Bomber => 0xFF7A45,
+        Enemy::Hunter => 0xB6FF6B,
+        Enemy::Wisp => 0xC9A2FF,
     }
 }
 
 /// Draws an enemy at `(x, y)`. Each kind has its own silhouette.
-pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool) {
+pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool, elite: bool) {
     let base = enemy_color(kind);
     let c = mix(rgb(base), rgb(0xFFFFFF), flash);
     let body = mix(rgb(0x14081E), rgb(base), 0.28);
-    let r = kind.radius();
+    let r = kind.radius() * if elite { 1.22 } else { 1.0 };
     if shielded {
         gfx::ring(x, y, r + 5.0, r + 6.5, 0.0, 360.0, fade(rgb(CYAN), 0.7));
     }
-    gfx::light(x, y, r * 2.2, fade(c, 0.18));
+    // An elite reads as a target before it fires: a slow gold halo with four
+    // turning studs, on top of the same hull as its ordinary cousin.
+    if elite {
+        gfx::ring(x, y, r + 8.0, r + 10.0, 0.0, 360.0, fade(rgb(YELLOW), 0.85));
+        for i in 0..4 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_2 + spin * 0.8;
+            gfx::circle(x + a.cos() * (r + 9.0), y + a.sin() * (r + 9.0), 2.0, rgb(YELLOW));
+        }
+    }
+    gfx::light(x, y, r * 2.2, fade(c, if elite { 0.28 } else { 0.18 }));
     match kind {
         Enemy::Drone => {
             let pts = [(x, y + r), (x + r * 0.8, y - r * 0.6), (x, y - r * 0.3), (x - r * 0.8, y - r * 0.6)];
@@ -309,6 +322,48 @@ pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool)
             gfx::circle(x + r * 0.4, y, r * 0.6, body);
             gfx::ring(x - r * 0.4, y, r * 0.5, r * 0.62, 0.0, 360.0, c);
             gfx::ring(x + r * 0.4, y, r * 0.5, r * 0.62, 0.0, 360.0, c);
+        }
+        Enemy::Lancer => {
+            // A narrow spear: it points where it is about to dive.
+            let pts = [(x, y + r * 1.4), (x + r * 0.55, y), (x + r * 0.9, y - r * 0.75), (x, y - r * 0.25), (x - r * 0.9, y - r * 0.75), (x - r * 0.55, y)];
+            gfx::poly_fill(&pts, body);
+            gfx::poly_line(&pts, 1.5, c);
+            gfx::line(x, y - r * 0.2, x, y + r * 0.9, 1.2, c);
+        }
+        Enemy::Bomber => {
+            gfx::transformed(x, y, spin.to_degrees() * 0.35, 1.0, 1.0, || {
+                let mut pts = [(0.0f32, 0.0f32); 8];
+                for (i, p) in pts.iter_mut().enumerate() {
+                    let a = i as f32 / 8.0 * std::f32::consts::TAU;
+                    *p = (a.cos() * r, a.sin() * r);
+                }
+                gfx::poly_fill(&pts, body);
+                gfx::poly_line(&pts, 1.8, c);
+            });
+            gfx::circle(x, y, r * 0.4, c);
+            for i in 0..3 {
+                let a = i as f32 / 3.0 * std::f32::consts::TAU + spin * 0.6;
+                gfx::circle(x + a.cos() * r * 0.8, y + a.sin() * r * 0.8, 2.2, c);
+            }
+        }
+        Enemy::Hunter => {
+            gfx::transformed(x, y, (spin * 0.8).sin() * 22.0, 1.0, 1.0, || {
+                let pts = [(0.0, -r), (r * 0.9, r * 0.3), (r * 0.35, r * 0.8), (0.0, r * 0.35), (-r * 0.35, r * 0.8), (-r * 0.9, r * 0.3)];
+                gfx::poly_fill(&pts, body);
+                gfx::poly_line(&pts, 1.5, c);
+                gfx::circle(-r * 0.3, -r * 0.15, 1.8, c);
+                gfx::circle(r * 0.3, -r * 0.15, 1.8, c);
+            });
+        }
+        Enemy::Wisp => {
+            // A tiny breathing triangle with two trailing sparks.
+            let rr = r * (0.88 + 0.12 * (spin * 4.0).sin());
+            let pts = [(x, y + rr), (x + rr * 0.75, y - rr * 0.6), (x - rr * 0.75, y - rr * 0.6)];
+            gfx::poly_fill(&pts, body);
+            gfx::poly_line(&pts, 1.3, c);
+            gfx::circle(x, y - rr * 0.1, rr * 0.22, c);
+            gfx::circle(x - rr * 0.9, y + rr * 0.6, 1.6, fade(rgb(base), 0.5));
+            gfx::circle(x + rr * 0.9, y + rr * 0.6, 1.6, fade(rgb(base), 0.5));
         }
     }
 }

@@ -23,8 +23,10 @@ checkpoint, so a new run starts from the sector you reached instead of the
 first stage.
 
 **Rift rooms** are timed side dungeons that pay out weapon modules, and
-clearing one is worth a detour. **Endless mode** opens once the final core
-breaks: the waves keep growing, and the run ends only when your luck does.
+clearing one is worth a detour. **Endless mode** is on the title screen from
+the start: the waves keep growing, and every third wave brings elites.
+Campaign stages now run eight waves or more, with dense mixed groups and
+gold-ringed elites worth three times the shards.
 
 ## Between stages
 

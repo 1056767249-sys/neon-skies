@@ -120,10 +120,18 @@ pub enum Enemy {
     Warden,
     /// Splits into two drones when destroyed.
     Splitter,
+    /// A fast spear that fires a single lance.
+    Lancer,
+    /// A heavy orb carrier that bursts on the player.
+    Bomber,
+    /// A crescent that hunts the player in short dives.
+    Hunter,
+    /// A small, quick wisp that fires from close range.
+    Wisp,
 }
 
 impl Enemy {
-    pub const ALL: [Enemy; 8] = [
+    pub const ALL: [Enemy; 12] = [
         Enemy::Drone,
         Enemy::Weaver,
         Enemy::Turret,
@@ -132,6 +140,10 @@ impl Enemy {
         Enemy::Brute,
         Enemy::Warden,
         Enemy::Splitter,
+        Enemy::Lancer,
+        Enemy::Bomber,
+        Enemy::Hunter,
+        Enemy::Wisp,
     ];
 
     /// Hit points before the stage's scaling.
@@ -145,6 +157,10 @@ impl Enemy {
             Enemy::Brute => 42.0,
             Enemy::Warden => 26.0,
             Enemy::Splitter => 16.0,
+            Enemy::Lancer => 12.0,
+            Enemy::Bomber => 24.0,
+            Enemy::Hunter => 14.0,
+            Enemy::Wisp => 8.0,
         }
     }
 
@@ -159,6 +175,10 @@ impl Enemy {
             Enemy::Brute => 17.0,
             Enemy::Warden => 13.0,
             Enemy::Splitter => 13.0,
+            Enemy::Lancer => 10.0,
+            Enemy::Bomber => 15.0,
+            Enemy::Hunter => 11.0,
+            Enemy::Wisp => 8.0,
         }
     }
 
@@ -173,6 +193,10 @@ impl Enemy {
             Enemy::Brute => 9,
             Enemy::Warden => 7,
             Enemy::Splitter => 5,
+            Enemy::Lancer => 4,
+            Enemy::Bomber => 7,
+            Enemy::Hunter => 4,
+            Enemy::Wisp => 2,
         }
     }
 
@@ -191,6 +215,10 @@ impl Enemy {
             Enemy::Brute => Text::new("重装", "Brute"),
             Enemy::Warden => Text::new("守护者", "Warden"),
             Enemy::Splitter => Text::new("分裂体", "Splitter"),
+            Enemy::Lancer => Text::new("枪骑", "Lancer"),
+            Enemy::Bomber => Text::new("爆弹", "Bomber"),
+            Enemy::Hunter => Text::new("猎手", "Hunter"),
+            Enemy::Wisp => Text::new("幽光", "Wisp"),
         }
     }
 
@@ -203,6 +231,9 @@ impl Enemy {
             Enemy::Brute => matches!(sector, Sector::Streets | Sector::Ring | Sector::Reactor | Sector::Core),
             Enemy::Warden => matches!(sector, Sector::Ring | Sector::Core),
             Enemy::Splitter => matches!(sector, Sector::Reactor | Sector::Core),
+            Enemy::Lancer => matches!(sector, Sector::Ring | Sector::Reactor | Sector::Core),
+            Enemy::Bomber => matches!(sector, Sector::Reactor | Sector::Core),
+            Enemy::Hunter | Enemy::Wisp => true,
         }
     }
 }
@@ -259,6 +290,10 @@ impl Pattern {
             }
             Enemy::Warden => Pattern::Curve,
             Enemy::Splitter => Pattern::Orb,
+            Enemy::Lancer => Pattern::Lance,
+            Enemy::Bomber => Pattern::Orb,
+            Enemy::Hunter => Pattern::Curve,
+            Enemy::Wisp => Pattern::Aimed,
         }
     }
 }
@@ -296,6 +331,8 @@ pub struct Spawn {
     pub every: f32,
     /// Seconds before its first shot.
     pub delay: f32,
+    /// Elites have more health, shoot faster and pay three times as much.
+    pub elite: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -350,7 +387,7 @@ pub fn sector_of(stage: u32) -> Sector {
 
 // ---- Generation --------------------------------------------------------
 
-const WAVE_GAP: f32 = 2.6;
+const WAVE_GAP: f32 = 1.5;
 
 /// The sector's wave templates: each says how many of an enemy come in and
 /// how they are arranged. A stage picks templates that suit its position.
@@ -362,6 +399,8 @@ fn templates(sector: Sector) -> &'static [(Enemy, u32, Motion)] {
             (Enemy::Drone, 6, Motion::Bounce),
             (Enemy::Brute, 1, Motion::Hold),
             (Enemy::Weaver, 5, Motion::Fall),
+            (Enemy::Hunter, 3, Motion::Dive),
+            (Enemy::Wisp, 5, Motion::Weave),
         ],
         Sector::Ring => &[
             (Enemy::Turret, 2, Motion::Hold),
@@ -370,6 +409,8 @@ fn templates(sector: Sector) -> &'static [(Enemy, u32, Motion)] {
             (Enemy::Warden, 1, Motion::Orbit),
             (Enemy::Drone, 7, Motion::Bounce),
             (Enemy::Brute, 2, Motion::Hold),
+            (Enemy::Lancer, 3, Motion::Dive),
+            (Enemy::Hunter, 4, Motion::Weave),
         ],
         Sector::Reactor => &[
             (Enemy::Spinner, 2, Motion::Hold),
@@ -378,6 +419,8 @@ fn templates(sector: Sector) -> &'static [(Enemy, u32, Motion)] {
             (Enemy::Turret, 3, Motion::Orbit),
             (Enemy::Spinner, 3, Motion::Orbit),
             (Enemy::Brute, 2, Motion::Hold),
+            (Enemy::Bomber, 2, Motion::Hold),
+            (Enemy::Lancer, 4, Motion::Dive),
         ],
         Sector::Core => &[
             (Enemy::Spinner, 3, Motion::Orbit),
@@ -386,6 +429,8 @@ fn templates(sector: Sector) -> &'static [(Enemy, u32, Motion)] {
             (Enemy::Brute, 2, Motion::Hold),
             (Enemy::Charger, 6, Motion::Dive),
             (Enemy::Turret, 4, Motion::Hold),
+            (Enemy::Bomber, 3, Motion::Orbit),
+            (Enemy::Wisp, 6, Motion::Weave),
         ],
     }
 }
@@ -396,16 +441,19 @@ pub fn normal_stage(stage: u32, seed: u64) -> Stage {
     let sector = Sector::of(stage);
     let mut rng = Rng::for_stage(seed, stage);
     let pool = templates(sector);
-    // One wave per stage at the start, up to four deep in the last sector.
-    let waves = (1 + (stage - 1) / 11).clamp(1, 4) as usize + if stage % 4 == 0 { 1 } else { 0 };
+    // A stage is now a run of at least eight waves, growing to eleven by
+    // the end of the campaign: each one is a short, readable group, but the
+    // player never gets a stage of two waves and a fifty-second wait.
+    let waves = (8 + stage / 12).min(11) as usize;
     // Each later stage within its sector adds a little to every wave.
     let depth = ((stage - 1) % SECTOR_LEN) as u32;
     let mut out: Vec<Wave> = Vec::with_capacity(waves);
     let mut at = 0.8;
     for w in 0..waves {
         let (enemy, base, motion) = pool[rng.below(pool.len() as u32) as usize];
-        // Later waves in a stage are larger, and later stages are larger.
-        let count = base + (depth / 3) + (w as u32 / 2);
+        // Twice as many in each wave as before, with a further rise for
+        // later waves and later stages in the same sector.
+        let count = (base + depth / 3 + w as u32 / 2) * 2;
         let pattern = Pattern::for_enemy(enemy, sector);
         let every = fire_interval(enemy, sector, depth);
         let mut spawns = Vec::with_capacity(count as usize);
@@ -427,6 +475,7 @@ pub fn normal_stage(stage: u32, seed: u64) -> Stage {
                 pattern,
                 every,
                 delay: 0.7 + rng.unit() * 0.8,
+                elite: false,
             });
         }
         // A stage past the first wave of its sector adds a second kind, so
@@ -445,12 +494,30 @@ pub fn normal_stage(stage: u32, seed: u64) -> Stage {
                         pattern: Pattern::for_enemy(other.0, sector),
                         every: fire_interval(other.0, sector, depth),
                         delay: 0.9 + rng.unit() * 0.6,
+                        elite: false,
                     });
                 }
             }
         }
+        // From the fourth wave on, an elite leads every third group. It is
+        // one visibly larger, gold-ringed ship: a target, not a swarm.
+        let elite_wave = w >= 3 && (w - 3) % 3 == 0;
+        if elite_wave {
+            let (enemy, _, motion) = pool[rng.below(pool.len() as u32) as usize];
+            spawns.push(Spawn {
+                enemy,
+                at: 0.35,
+                x: 0.5,
+                y: -0.06,
+                motion,
+                pattern: Pattern::for_enemy(enemy, sector),
+                every: (fire_interval(enemy, sector, depth) * 0.78).max(0.3),
+                delay: 0.5,
+                elite: true,
+            });
+        }
         out.push(Wave { at, spawns });
-        at += WAVE_GAP + 1.6 + (count as f32) * 0.18;
+        at += WAVE_GAP + 1.0 + (count as f32) * 0.06;
     }
     let length = at + 1.5;
     Stage { index: stage, sector, kind: Kind::Normal, waves: out, length, boss_hp: 0.0, limit: 0.0 }
@@ -467,6 +534,10 @@ fn fire_interval(enemy: Enemy, sector: Sector, depth: u32) -> f32 {
         Enemy::Brute => 2.6,
         Enemy::Warden => 3.0,
         Enemy::Splitter => 3.4,
+        Enemy::Lancer => 1.6,
+        Enemy::Bomber => 3.6,
+        Enemy::Hunter => 2.2,
+        Enemy::Wisp => 1.8,
     };
     let pressure = sector.pressure() * (1.0 + depth as f32 * 0.02);
     (base / pressure).max(0.3)
@@ -493,6 +564,7 @@ pub fn boss_stage(stage: u32, seed: u64) -> Stage {
                 pattern: Pattern::for_enemy(*enemy, sector),
                 every: fire_interval(*enemy, sector, 4),
                 delay: 0.8 + rng.unit() * 0.5,
+                elite: i == 0 && j == 0,
             });
         }
         let _ = i;
@@ -514,10 +586,11 @@ pub fn rift_stage(sector: Sector, seed: u64, tier: u32) -> Stage {
     let pool = templates(sector);
     let mut waves = Vec::new();
     let mut at = 0.6;
-    // Four waves in quick succession, each larger than the last.
-    for w in 0..4u32 {
+    // Eight waves in quick succession, each larger than the last: a rift
+    // is where the campaign's difficulty is taken to an extreme.
+    for w in 0..8u32 {
         let (enemy, base, motion) = pool[rng.below(pool.len() as u32) as usize];
-        let count = base + 2 + w + tier;
+        let count = (base + 3 + w + tier) * 2;
         let pattern = Pattern::for_enemy(enemy, sector);
         let every = fire_interval(enemy, sector, 5) * 0.85;
         let mut spawns = Vec::with_capacity(count as usize);
@@ -532,10 +605,24 @@ pub fn rift_stage(sector: Sector, seed: u64, tier: u32) -> Stage {
                 pattern,
                 every,
                 delay: 0.5 + rng.unit() * 0.5,
+                elite: false,
+            });
+        }
+        if w % 2 == 1 {
+            spawns.push(Spawn {
+                enemy,
+                at: 0.3,
+                x: 0.5,
+                y: -0.06,
+                motion,
+                pattern,
+                every: every.max(0.38),
+                delay: 0.4,
+                elite: true,
             });
         }
         waves.push(Wave { at, spawns });
-        at += 2.2 + count as f32 * 0.12;
+        at += 1.8 + count as f32 * 0.06;
     }
     // The room ends on the clock, whether or not everything is destroyed.
     let limit = at + 6.0;
@@ -566,13 +653,14 @@ pub fn endless_wave(wave: u32, seed: u64) -> Stage {
                 pattern,
                 every,
                 delay: 0.5 + rng.unit() * 0.5,
+                elite: false,
             });
         }
     }
     // A later wave is never smaller than an earlier one, whatever the
     // templates rolled: top it up with drones until it reaches a floor
     // that grows with the wave number.
-    let floor = (10 + wave * 2) as usize;
+    let floor = (20 + wave * 4) as usize;
     let mut extra = 0u32;
     while spawns.len() < floor {
         spawns.push(Spawn {
@@ -584,8 +672,25 @@ pub fn endless_wave(wave: u32, seed: u64) -> Stage {
             pattern: Pattern::Aimed,
             every: fire_interval(Enemy::Drone, sector, 6) * 0.9,
             delay: 0.5 + rng.unit() * 0.5,
+            elite: false,
         });
         extra += 1;
+    }
+    // Every third wave adds elites: endless needs spikes, not just mass.
+    if wave >= 3 && wave % 3 == 0 {
+        for k in 0..2 {
+            spawns.push(Spawn {
+                enemy: if k == 0 { Enemy::Brute } else { Enemy::Wisp },
+                at: 2.0 + k as f32 * 1.2,
+                x: 0.3 + k as f32 * 0.4,
+                y: -0.06,
+                motion: Motion::Hold,
+                pattern: Pattern::Fan,
+                every: (fire_interval(Enemy::Brute, sector, 6) * 0.75).max(0.3),
+                delay: 0.6,
+                elite: true,
+            });
+        }
     }
     let length = (groups as f32 * 1.4 + 3.0).max(1.0 + (extra / 6) as f32 * 1.4 + 4.0);
     Stage { index: wave, sector, kind: Kind::Endless(wave), waves: vec![Wave { at: 0.6, spawns }], length, boss_hp: 0.0, limit: 0.0 }
@@ -690,6 +795,35 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_normal_stage_has_eight_waves_and_an_elite() {
+        for stage in 1..=STAGES {
+            for seed in [1u64, 42] {
+                let s = normal_stage(stage, seed);
+                assert!(s.waves.len() >= 8, "stage {stage} has only {} waves", s.waves.len());
+                let count: usize = s.waves.iter().map(|w| w.spawns.len()).sum();
+                assert!(count >= 48, "stage {stage} has only {count} enemies");
+                let elites = s.waves.iter().flat_map(|w| &w.spawns).filter(|sp| sp.elite).count();
+                assert!(elites >= 1, "stage {stage} has no elite");
+                assert!(s.length > 0.0 && s.length < 90.0, "stage {stage} lasts {} s", s.length);
+            }
+        }
+    }
+
+    #[test]
+    fn new_enemies_are_fielded_by_the_sectors() {
+        let mut seen: Vec<Enemy> = Vec::new();
+        for sector in Sector::ALL {
+            for (enemy, _, _) in templates(sector) {
+                assert!(enemy.in_sector(sector), "{enemy:?} does not belong to {sector:?}");
+                if !seen.contains(enemy) { seen.push(*enemy); }
+            }
+        }
+        for enemy in [Enemy::Lancer, Enemy::Bomber, Enemy::Hunter, Enemy::Wisp] {
+            assert!(seen.contains(&enemy), "{enemy:?} is never fielded");
         }
     }
 

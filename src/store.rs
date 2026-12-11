@@ -216,8 +216,8 @@ fn cover(view: &View, time: f32) {
     });
 
     // Two of what the fighter is up against, closing in from above.
-    art::enemy(Enemy::Drone, cx - 232.0, 128.0, 0.2, 0.0, false);
-    art::enemy(Enemy::Charger, cx + 214.0, 176.0, 0.6, 0.0, true);
+    art::enemy(Enemy::Drone, cx - 232.0, 128.0, 0.2, 0.0, false, false);
+    art::enemy(Enemy::Charger, cx + 214.0, 176.0, 0.6, 0.0, true, false);
     for (k, (bx, by)) in [(cx - 232.0, 128.0), (cx + 214.0, 176.0)].iter().enumerate() {
         for d in 0..3 {
             art::bullet(

@@ -1003,6 +1003,37 @@ impl App {
                 self.stock_modules();
                 self.simulate(7.0);
             }
+            "elite" => {
+                // A still life of every new hull, with an elite leading them,
+                // so a visual check does not depend on the spawn roll.
+                self.start_run(false, 25);
+                self.stock_modules();
+                // The first two seconds are the "sortie" banner, not play.
+                self.simulate(3.6);
+                if let Some(b) = self.battle.as_mut() {
+                    if let Some(template) = b.enemies.first().cloned() {
+                        b.enemies.clear();
+                        let kinds = [
+                            levels::Enemy::Lancer,
+                            levels::Enemy::Bomber,
+                            levels::Enemy::Hunter,
+                            levels::Enemy::Wisp,
+                            levels::Enemy::Warden,
+                        ];
+                        for (i, kind) in kinds.iter().enumerate() {
+                            let mut e = template.clone();
+                            e.kind = *kind;
+                            e.x = 46.0 + i as f32 * 68.0;
+                            e.y = 118.0 + (i % 2) as f32 * 66.0;
+                            e.age = 0.4 + i as f32 * 0.2;
+                            e.elite = i == 0;
+                            e.radius = kind.radius() * if e.elite { 1.22 } else { 1.0 };
+                            e.pattern = levels::Pattern::for_enemy(*kind, b.stage.sector);
+                            b.enemies.push(e);
+                        }
+                    }
+                }
+            }
             _ => self.go(Screen::Title),
         }
     }

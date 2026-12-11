@@ -1,7 +1,7 @@
 [package]
 name = "neon-skies"
 description = "Neon Skies · 霓虹空战: a neon bullet-hell roguelite for Gizlet OS."
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"

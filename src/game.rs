@@ -396,6 +396,8 @@ pub struct EnemyUnit {
     /// Shots this enemy has fired, which sets the spiral's angle.
     pub shots: u32,
     pub shielded: bool,
+    /// Elites are larger, tougher and worth three times the shards.
+    pub elite: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -733,7 +735,7 @@ impl Battle {
     }
 
     fn spawn(&mut self, spawn: Spawn) {
-        let hp = levels::enemy_hp(self.stage.index.max(1), spawn.enemy);
+        let hp = levels::enemy_hp(self.stage.index.max(1), spawn.enemy) * if spawn.elite { 2.8 } else { 1.0 };
         let x = spawn.x.clamp(0.0, 1.0) * FIELD_W;
         let y = spawn.y * FIELD_H;
         self.enemies.push(EnemyUnit {
@@ -744,10 +746,10 @@ impl Battle {
             vy: 0.0,
             hp,
             max_hp: hp,
-            radius: spawn.enemy.radius(),
+            radius: spawn.enemy.radius() * if spawn.elite { 1.22 } else { 1.0 },
             motion: spawn.motion,
             pattern: spawn.pattern,
-            every: spawn.every,
+            every: spawn.every * if spawn.elite { 0.78 } else { 1.0 },
             fire: spawn.delay,
             home: (x, (0.14 + 0.5 * (spawn.y + 0.1).abs()).clamp(0.1, 0.6) * FIELD_H),
             age: 0.0,
@@ -755,6 +757,7 @@ impl Battle {
             flash: 0.0,
             shots: 0,
             shielded: false,
+            elite: spawn.elite,
         });
     }
 
@@ -1177,6 +1180,7 @@ impl Battle {
                 flash: 0.0,
                 shots: 0,
                 shielded: false,
+                elite: false,
             });
         }
     }
@@ -1439,7 +1443,7 @@ impl Battle {
 
     fn kill_enemy(&mut self, index: usize) {
         let Some(e) = self.enemies.get(index) else { return };
-        let (x, y, kind) = (e.x, e.y, e.kind);
+        let (x, y, kind, elite) = (e.x, e.y, e.kind, e.elite);
         self.enemies.remove(index);
         self.events.push(Event::Killed(kind, x, y));
         self.run.kills += 1;
@@ -1448,8 +1452,9 @@ impl Battle {
         if self.combo % 10 == 0 {
             self.events.push(Event::Combo(self.combo));
         }
-        self.run.score += kind.score() * (1 + self.combo / 10);
-        let mut shards = kind.shards() as f32 * self.stats.shards;
+        let bounty = if elite { 3 } else { 1 };
+        self.run.score += kind.score() * bounty * (1 + self.combo / 10);
+        let mut shards = kind.shards() as f32 * bounty as f32 * self.stats.shards;
         if self.run.ship.trait_ == Trait::Scavenger {
             shards *= 1.5;
         }
@@ -1921,6 +1926,31 @@ mod tests {
         }
         assert!(b.warned, "the boss stage warns first");
         assert!(b.events.iter().any(|e| matches!(e, Event::BossDown(..) | Event::StageClear)) || b.phase == Phase::Clear);
+    }
+
+    #[test]
+    fn an_elite_is_a_bigger_target_worth_three_times_as_much() {
+        let mut b = battle(12);
+        let plain_spawn = Spawn {
+            enemy: Enemy::Drone,
+            at: 0.0,
+            x: 0.5,
+            y: 0.0,
+            motion: Motion::Fall,
+            pattern: Pattern::Aimed,
+            every: 2.0,
+            delay: 1.0,
+            elite: false,
+        };
+        b.spawn(plain_spawn);
+        let plain = b.enemies.last().unwrap().clone();
+        let elite_spawn = Spawn { elite: true, ..plain_spawn };
+        b.spawn(elite_spawn);
+        let elite = b.enemies.last().unwrap();
+        assert!(elite.hp > plain.hp * 2.5, "{} vs {}", elite.hp, plain.hp);
+        assert!(elite.radius > plain.radius);
+        assert!(elite.every < plain.every);
+        assert!(elite.max_hp == elite.hp);
     }
 
     #[test]
