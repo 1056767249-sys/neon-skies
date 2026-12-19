@@ -434,6 +434,7 @@ pub fn grad_h(x: f32, y: f32, w: f32, h: f32, left: Color, right: Color) {
 struct Sprites {
     light: Option<Texture2D>,
     dot: Option<Texture2D>,
+    nebula: Option<Texture2D>,
 }
 
 thread_local! {
@@ -450,7 +451,43 @@ pub fn init() {
         }
         s.light = Some(texture(&radial(128), 128));
         s.dot = Some(texture(&disc(64), 64));
+        s.nebula = Some(texture(&nebula_pixels(256), 256));
     });
+}
+
+/// A soft, wide sprite of overlapping cloud lobes, tiled behind the field.
+/// Baked once from a few radial falloffs so the sky gains depth for the cost
+/// of one textured quad, which is what a handheld can afford.
+pub fn nebula_sprite() -> Option<Texture2D> {
+    SPRITES.with(|s| s.borrow().nebula)
+}
+
+fn nebula_pixels(size: usize) -> Vec<u8> {
+    // A handful of lobes at fixed spots, each a soft radial falloff. Their
+    // sum is clamped into a gentle alpha: a cloud, not a hard disc.
+    let lobes: [(f32, f32, f32); 9] = [
+        (0.18, 0.30, 0.34), (0.44, 0.20, 0.30), (0.72, 0.34, 0.36),
+        (0.30, 0.62, 0.32), (0.60, 0.70, 0.38), (0.86, 0.62, 0.28),
+        (0.10, 0.82, 0.26), (0.50, 0.46, 0.30), (0.80, 0.88, 0.30),
+    ];
+    let mut out = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let u = x as f32 / size as f32;
+            let v = y as f32 / size as f32;
+            let mut a = 0.0f32;
+            for (lx, ly, r) in lobes {
+                let dx = u - lx;
+                let dy = v - ly;
+                let d = (dx * dx + dy * dy).sqrt() / r;
+                a += (1.0 - d).max(0.0).powi(2);
+            }
+            // Keep it faint: it is a haze behind the stars, not the picture.
+            let alpha = (a * 0.11).min(1.0) * 255.0;
+            out.extend_from_slice(&[255, 255, 255, alpha as u8]);
+        }
+    }
+    out
 }
 
 fn texture(pixels: &[u8], size: i32) -> Texture2D {
@@ -516,6 +553,14 @@ fn quad(tex: Texture2D, x: f32, y: f32, w: f32, h: f32, tint: Color) {
             tint,
         )
     };
+}
+
+/// Paints the baked nebula sprite over a rectangle, tinted. One textured
+/// quad: the cheap way to give the sky a layer of depth on a handheld.
+pub fn nebula(x: f32, y: f32, w: f32, h: f32, tint: Color) {
+    if let Some(tex) = nebula_sprite() {
+        quad(tex, x, y, w, h, tint);
+    }
 }
 
 /// Draws what `f` draws moved to `(x, y)`, turned by `deg` and scaled.

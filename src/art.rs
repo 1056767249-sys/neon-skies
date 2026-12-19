@@ -97,6 +97,14 @@ impl Backdrop {
         let accent = sector.accent();
         let quality = gfx::quality();
         gfx::grad_v(0.0, 0.0, view.w, view.h, rgb(top), rgb(bottom));
+        // A baked cloud layer gives the empty sky depth without a fan of
+        // triangles: one tinted quad, breathing slowly in the sector's hue.
+        // It drifts with the same scroll as the stars, but only a little, so
+        // it reads as far-distance haze rather than a foreground effect.
+        let breath = 0.72 + 0.16 * (self.time * 0.12).sin();
+        let drift = (self.scroll * 0.05) % 40.0;
+        let cloud = mix(rgb(accent), rgb(sector.sky().1), 0.45);
+        gfx::nebula(-30.0, -40.0 + drift, view.w + 60.0, view.h + 80.0, fade(cloud, breath));
         // A soft band of the sector's colour behind the playfield. The sky is
         // what the game looks like, so it stays at every budget: one light is
         // one quad in the frame's single additive pass.
@@ -184,6 +192,32 @@ pub fn ship(ship: &Ship, x: f32, y: f32, scale: f32, thrust: f32, hurt: f32) {
                 &[(0.0, -12.0), (9.0, -4.0), (8.0, 6.0), (0.0, 11.0), (-8.0, 6.0), (-9.0, -4.0)],
                 &[(0.0, -6.0), (3.4, 0.0), (0.0, 6.0), (-3.4, 0.0)],
             ),
+            // The second batch: six more silhouettes so the hangar carousel
+            // keeps looking like a squadron of different craft.
+            "nova" => (
+                &[(0.0, -16.0), (7.0, -6.0), (12.0, 8.0), (6.0, 5.0), (0.0, 12.0), (-6.0, 5.0), (-12.0, 8.0), (-7.0, -6.0)],
+                &[(0.0, -9.0), (4.0, 0.0), (0.0, 5.0), (-4.0, 0.0)],
+            ),
+            "specter" => (
+                &[(0.0, -20.0), (2.8, -4.0), (7.0, 6.0), (2.0, 4.0), (0.0, 12.0), (-2.0, 4.0), (-7.0, 6.0), (-2.8, -4.0)],
+                &[(0.0, -11.0), (1.8, -1.0), (0.0, 4.0), (-1.8, -1.0)],
+            ),
+            "tempest" => (
+                &[(0.0, -12.0), (13.0, 2.0), (9.0, 10.0), (3.0, 5.0), (0.0, 11.0), (-3.0, 5.0), (-9.0, 10.0), (-13.0, 2.0)],
+                &[(0.0, -6.0), (4.0, 1.0), (0.0, 5.0), (-4.0, 1.0)],
+            ),
+            "vanguard" => (
+                &[(0.0, -15.0), (5.0, -2.0), (11.0, 4.0), (5.0, 9.0), (0.0, 13.0), (-5.0, 9.0), (-11.0, 4.0), (-5.0, -2.0)],
+                &[(0.0, -9.0), (3.0, 0.0), (0.0, 5.0), (-3.0, 0.0)],
+            ),
+            "obelisk" => (
+                &[(-7.0, -12.0), (7.0, -12.0), (12.0, 3.0), (7.0, 12.0), (-7.0, 12.0), (-12.0, 3.0)],
+                &[(-4.0, -6.0), (4.0, -6.0), (4.0, 5.0), (-4.0, 5.0)],
+            ),
+            "zenith" => (
+                &[(0.0, -19.0), (4.0, -6.0), (10.0, 7.0), (4.0, 4.0), (0.0, 12.0), (-4.0, 4.0), (-10.0, 7.0), (-4.0, -6.0)],
+                &[(0.0, -10.0), (2.4, -1.0), (0.0, 5.0), (-2.4, -1.0)],
+            ),
             _ => (
                 &[(0.0, -14.0), (6.0, 2.0), (11.0, 10.0), (4.0, 8.0), (0.0, 12.0), (-4.0, 8.0), (-11.0, 10.0), (-6.0, 2.0)],
                 &[(0.0, -8.0), (2.6, -1.0), (0.0, 3.0), (-2.6, -1.0)],
@@ -191,6 +225,15 @@ pub fn ship(ship: &Ship, x: f32, y: f32, scale: f32, thrust: f32, hurt: f32) {
         };
         gfx::poly_fill(hull, body);
         gfx::poly_line(hull, 1.6, edge);
+        // Panel lines and a spine highlight: the hull reads as plated metal
+        // instead of one flat cut-out. A few segments only, so the cost stays
+        // tiny next to the bullets these frames fly through.
+        if gfx::effects() {
+            let spine = mix(c, rgb(0xFFFFFF), 0.35);
+            gfx::line(0.0, hull[0].1 + 3.0, 0.0, 9.0, 1.0, fade(spine, 0.45));
+            gfx::line(hull[1].0 * 0.6, hull[1].1 * 0.6, hull[2].0 * 0.6, hull[2].1 * 0.6, 1.0, fade(spine, 0.30));
+            gfx::line(-hull[1].0 * 0.6, hull[1].1 * 0.6, -hull[2].0 * 0.6, hull[2].1 * 0.6, 1.0, fade(spine, 0.30));
+        }
         // The heavy frames carry their engines on the wings, not the tail.
         if matches!(ship.id, "anvil" | "shard") {
             for dx in [-7.0, 7.0] {
@@ -235,6 +278,10 @@ pub fn enemy_color(kind: Enemy) -> u32 {
         Enemy::Bomber => 0xFF7A45,
         Enemy::Hunter => 0xB6FF6B,
         Enemy::Wisp => 0xC9A2FF,
+        Enemy::Prism => 0x5CE8FF,
+        Enemy::Crawler => 0xC48AFF,
+        Enemy::Gyre => 0xFF5C8A,
+        Enemy::Falcon => 0xFFE86B,
     }
 }
 
@@ -364,6 +411,56 @@ pub fn enemy(kind: Enemy, x: f32, y: f32, spin: f32, flash: f32, shielded: bool,
             gfx::circle(x, y - rr * 0.1, rr * 0.22, c);
             gfx::circle(x - rr * 0.9, y + rr * 0.6, 1.6, fade(rgb(base), 0.5));
             gfx::circle(x + rr * 0.9, y + rr * 0.6, 1.6, fade(rgb(base), 0.5));
+        }
+        Enemy::Prism => {
+            // Two overlapping diamonds, one counter-rotating: crossing fans.
+            gfx::transformed(x, y, spin.to_degrees() * 2.0, 1.0, 1.0, || {
+                let pts = [(0.0, -r), (r * 0.7, 0.0), (0.0, r), (-r * 0.7, 0.0)];
+                gfx::poly_fill(&pts, body);
+                gfx::poly_line(&pts, 1.5, c);
+            });
+            gfx::transformed(x, y, -spin.to_degrees() * 2.0, 1.0, 1.0, || {
+                let pts = [(0.0, -r * 0.72), (r * 0.5, 0.0), (0.0, r * 0.72), (-r * 0.5, 0.0)];
+                gfx::poly_line(&pts, 1.2, fade(c, 0.8));
+            });
+            gfx::circle(x, y, 2.0, rgb(0xFFFFFF));
+        }
+        Enemy::Crawler => {
+            // A low, wide mining crab with three pods along its back.
+            gfx::rect(x - r, y - r * 0.35, r * 2.0, r * 0.9, body);
+            gfx::rrect_lines(x - r, y - r * 0.35, r * 2.0, r * 0.9, 3.0, 1.5, c);
+            for i in 0..3 {
+                let px = x + (i as f32 - 1.0) * r * 0.62;
+                gfx::circle(px, y - r * 0.2, 2.6, c);
+                gfx::line(px, y + r * 0.5, px + (i as f32 - 1.0) * 4.0, y + r, 1.4, fade(c, 0.8));
+            }
+        }
+        Enemy::Gyre => {
+            // A heavy disc with two counter-rotating spiral arms.
+            gfx::circle(x, y, r * 0.72, body);
+            gfx::ring(x, y, r * 0.72, r * 0.82, 0.0, 360.0, c);
+            for side in [-1.0f32, 1.0] {
+                for i in 0..3 {
+                    let a = spin * side * 2.2 + i as f32 / 3.0 * std::f32::consts::TAU;
+                    let rr = r * (0.4 + 0.5 * i as f32 / 3.0);
+                    gfx::circle(x + a.cos() * rr, y + a.sin() * rr, 2.4, c);
+                }
+            }
+            gfx::circle(x, y, r * 0.22, fade(rgb(0xFFFFFF), 0.9));
+        }
+        Enemy::Falcon => {
+            // A sleek delta with swept-back wings and two eyes.
+            gfx::transformed(x, y, (spin * 0.6).sin() * 28.0, 1.0, 1.0, || {
+                let pts = [
+                    (0.0, -r * 1.2), (r * 0.35, -r * 0.2), (r * 1.1, r * 0.6),
+                    (r * 0.3, r * 0.35), (0.0, r * 0.7), (-r * 0.3, r * 0.35),
+                    (-r * 1.1, r * 0.6), (-r * 0.35, -r * 0.2),
+                ];
+                gfx::poly_fill(&pts, body);
+                gfx::poly_line(&pts, 1.5, c);
+                gfx::circle(-r * 0.28, -r * 0.3, 1.6, c);
+                gfx::circle(r * 0.28, -r * 0.3, 1.6, c);
+            });
         }
     }
 }

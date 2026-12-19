@@ -27,7 +27,7 @@ if [ ! -x "$bin" ]; then
   exit 1
 fi
 
-scenes="${NEON_SKIES_SCENES:-cutscene title hangar map combat boss rift upgrade loot result settings}"
+scenes="${NEON_SKIES_SCENES:-cutscene title hangar map combat boss rift elite upgrade loot result settings challenge codex bossrush abyss ascension}"
 for scene in $scenes; do
   NEON_SKIES_CAPTURE="$out/$scene.png" \
   NEON_SKIES_SCENE="$scene" \

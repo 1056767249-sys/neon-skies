@@ -212,30 +212,30 @@ impl Sfx {
             Sfx::Hit => 28,
             Sfx::Crit => 29,
             Sfx::Kill(e) => 30 + enemy_index(e),
-            Sfx::BossPhase => 42,
-            Sfx::BossDown => 43,
-            Sfx::ShieldHit => 44,
-            Sfx::ShieldBreak => 45,
-            Sfx::HullHit => 46,
-            Sfx::Down => 47,
-            Sfx::Revived => 48,
-            Sfx::Bomb => 49,
-            Sfx::Shard => 50,
-            Sfx::Module(r) => 51 + rarity_index(r),
-            Sfx::Graze => 55,
-            Sfx::Combo => 56,
-            Sfx::WaveIn => 57,
-            Sfx::StageClear => 58,
-            Sfx::Warning => 59,
-            Sfx::TimeUp => 60,
-            Sfx::ComboLost => 61,
-            Sfx::Upgrade => 62,
-            Sfx::RiftEnter => 63,
+            Sfx::BossPhase => 46,
+            Sfx::BossDown => 47,
+            Sfx::ShieldHit => 48,
+            Sfx::ShieldBreak => 49,
+            Sfx::HullHit => 50,
+            Sfx::Down => 51,
+            Sfx::Revived => 52,
+            Sfx::Bomb => 53,
+            Sfx::Shard => 54,
+            Sfx::Module(r) => 55 + rarity_index(r),
+            Sfx::Graze => 59,
+            Sfx::Combo => 60,
+            Sfx::WaveIn => 61,
+            Sfx::StageClear => 62,
+            Sfx::Warning => 63,
+            Sfx::TimeUp => 64,
+            Sfx::ComboLost => 65,
+            Sfx::Upgrade => 66,
+            Sfx::RiftEnter => 67,
         }
     }
 }
 
-const SFX_COUNT: usize = 64;
+const SFX_COUNT: usize = 68;
 
 fn gun_index(g: Gun) -> usize {
     Gun::ALL.iter().position(|x| *x == g).unwrap_or(0)
@@ -306,6 +306,10 @@ fn recipe(s: Sfx) -> Recipe {
         Sfx::Kill(Enemy::Bomber) => Recipe::new(Osc::Sine, 180.0, 45.0, 0.34).vol(0.30).decay(2.6).noise(0.55),
         Sfx::Kill(Enemy::Hunter) => Recipe::new(Osc::Triangle, 740.0, 260.0, 0.19).vol(0.21).decay(4.5).wobble(0.06),
         Sfx::Kill(Enemy::Wisp) => Recipe::new(Osc::Bell, 1300.0, 1900.0, 0.12).vol(0.17).decay(6.0),
+        Sfx::Kill(Enemy::Prism) => Recipe::new(Osc::Triangle, 1080.0, 1560.0, 0.15).vol(0.18).decay(5.0).wobble(0.05),
+        Sfx::Kill(Enemy::Crawler) => Recipe::new(Osc::Square, 240.0, 60.0, 0.28).vol(0.26).decay(3.2).noise(0.5),
+        Sfx::Kill(Enemy::Gyre) => Recipe::new(Osc::Saw, 520.0, 90.0, 0.3).vol(0.28).decay(2.8).noise(0.35).wobble(0.1),
+        Sfx::Kill(Enemy::Falcon) => Recipe::new(Osc::Bell, 820.0, 240.0, 0.16).vol(0.2).decay(5.5).fifth(0.3),
         Sfx::BossPhase => Recipe::new(Osc::Saw, 90.0, 360.0, 0.6).vol(0.34).decay(2.0).noise(0.2).wobble(0.06),
         Sfx::BossDown => Recipe::new(Osc::Saw, 400.0, 30.0, 1.6).vol(0.42).decay(1.6).noise(0.5).wobble(0.04),
         // The player.
@@ -715,7 +719,7 @@ pub fn rarity_color(r: Rarity) -> Color {
 mod tests {
     use super::*;
 
-    const ALL: [Sfx; 64] = [
+    const ALL: [Sfx; 68] = [
         Sfx::UiMove,
         Sfx::UiOk,
         Sfx::UiBack,
@@ -758,6 +762,10 @@ mod tests {
         Sfx::Kill(Enemy::Bomber),
         Sfx::Kill(Enemy::Hunter),
         Sfx::Kill(Enemy::Wisp),
+        Sfx::Kill(Enemy::Prism),
+        Sfx::Kill(Enemy::Crawler),
+        Sfx::Kill(Enemy::Gyre),
+        Sfx::Kill(Enemy::Falcon),
         Sfx::BossPhase,
         Sfx::BossDown,
         Sfx::ShieldHit,

@@ -192,10 +192,25 @@ impl Stats {
         self
     }
 
-    /// Adds the modules fitted in the four slots.
+    /// Adds the modules fitted in the four slots, then any synergies their
+    /// combination wakes up.
     pub fn with_modules(mut self, modules: &[Option<Owned>; 4]) -> Stats {
         for slot in modules.iter().flatten() {
             self.apply(&slot.id, slot.effect());
+        }
+        for synergy in data::active_synergies(modules) {
+            match synergy.effect {
+                data::SynergyEffect::Damage(v) => self.damage *= 1.0 + v,
+                data::SynergyEffect::Bulk(h, s) => {
+                    self.max_hull += h;
+                    self.max_shield += s;
+                }
+                data::SynergyEffect::Crit(v) => self.crit += v,
+                data::SynergyEffect::Escort => {
+                    self.wingmen += 1;
+                    self.missiles += 1;
+                }
+            }
         }
         self
     }
@@ -235,6 +250,28 @@ impl Stats {
 
 // ---- Run ---------------------------------------------------------------
 
+/// Which way a run is being played. Campaign and endless are the original
+/// two; the others are the post-game modes unlocked once the Core falls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Campaign,
+    Endless,
+    /// A gauntlet of the four sector bosses, back to back, with upgrades
+    /// between them. Clearing all four pays out a bonus.
+    BossRush,
+    /// A fixed seed for the calendar day: everyone plays the same field.
+    Daily,
+    /// The mirrored campaign: harder, denser, fought from the top down.
+    Abyss,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 5] = [Mode::Campaign, Mode::Endless, Mode::BossRush, Mode::Daily, Mode::Abyss];
+    pub fn is_postgame(self) -> bool {
+        matches!(self, Mode::BossRush | Mode::Daily | Mode::Abyss)
+    }
+}
+
 /// A run in progress: what the player has collected on the way.
 #[derive(Clone, Debug)]
 pub struct Run {
@@ -245,6 +282,10 @@ pub struct Run {
     pub modules: [Option<Owned>; 4],
     pub stage: u32,
     pub endless: bool,
+    pub mode: Mode,
+    /// How many points of ascension this run carries. Each one makes enemy
+    /// hull and fire denser; it is chosen before launch in the hangar.
+    pub ascension: u32,
     pub wave: u32,
     pub score: u32,
     pub shards: u32,
@@ -263,6 +304,8 @@ impl Run {
             modules: [None; 4],
             stage: 1,
             endless: false,
+            mode: Mode::Campaign,
+            ascension: 0,
             wave: 0,
             score: 0,
             shards: 0,
@@ -277,6 +320,17 @@ impl Run {
 
     pub fn stats(&self) -> Stats {
         Stats::base(self.ship).with_talents(&self.talents).with_upgrades(&self.upgrades).with_modules(&self.modules)
+    }
+
+    /// How much tougher ascension makes the enemies. One point is 12% more
+    /// hull and 5% faster fire; the two curves are kept apart so a high
+    /// ascension is hard but still readable.
+    pub fn hull_scale(&self) -> f32 {
+        1.0 + self.ascension as f32 * 0.12
+    }
+
+    pub fn fire_scale(&self) -> f32 {
+        1.0 + self.ascension as f32 * 0.05
     }
 
     pub fn upgrade_level(&self, id: &str) -> u32 {
@@ -735,7 +789,9 @@ impl Battle {
     }
 
     fn spawn(&mut self, spawn: Spawn) {
-        let hp = levels::enemy_hp(self.stage.index.max(1), spawn.enemy) * if spawn.elite { 2.8 } else { 1.0 };
+        let hp = levels::enemy_hp(self.stage.index.max(1), spawn.enemy)
+            * if spawn.elite { 2.8 } else { 1.0 }
+            * self.run.hull_scale();
         let x = spawn.x.clamp(0.0, 1.0) * FIELD_W;
         let y = spawn.y * FIELD_H;
         self.enemies.push(EnemyUnit {
@@ -749,7 +805,7 @@ impl Battle {
             radius: spawn.enemy.radius() * if spawn.elite { 1.22 } else { 1.0 },
             motion: spawn.motion,
             pattern: spawn.pattern,
-            every: spawn.every * if spawn.elite { 0.78 } else { 1.0 },
+            every: spawn.every * if spawn.elite { 0.78 } else { 1.0 } / self.run.fire_scale(),
             fire: spawn.delay,
             home: (x, (0.14 + 0.5 * (spawn.y + 0.1).abs()).clamp(0.1, 0.6) * FIELD_H),
             age: 0.0,
@@ -776,8 +832,8 @@ impl Battle {
             },
             x: FIELD_W / 2.0,
             y: -60.0,
-            hp: self.stage.boss_hp,
-            max_hp: self.stage.boss_hp,
+            hp: self.stage.boss_hp * self.run.hull_scale(),
+            max_hp: self.stage.boss_hp * self.run.hull_scale(),
             radius: 34.0,
             age: 0.0,
             phase: 0,
@@ -1718,6 +1774,38 @@ mod tests {
 
     fn ship(id: &str) -> &'static Ship {
         data::ship_by_id(id).unwrap()
+    }
+
+    #[test]
+    fn mode_set_covers_the_post_game_modes() {
+        assert_eq!(Mode::ALL.len(), 5);
+        assert!(Mode::BossRush.is_postgame() && Mode::Daily.is_postgame() && Mode::Abyss.is_postgame());
+        assert!(!Mode::Campaign.is_postgame() && !Mode::Endless.is_postgame());
+    }
+
+    #[test]
+    fn ascension_makes_enemies_tougher_and_faster_to_fire() {
+        let mut plain = Run::new(1, ship("pulse"), BTreeMap::new());
+        plain.ascension = 0;
+        let mut hard = Run::new(1, ship("pulse"), BTreeMap::new());
+        hard.ascension = 8;
+        assert!(hard.hull_scale() > plain.hull_scale() * 1.9, "tier 8 nearly triples hull");
+        assert!(hard.fire_scale() > plain.fire_scale(), "tier 8 fires faster");
+        assert_eq!(plain.hull_scale(), 1.0);
+    }
+
+    #[test]
+    fn a_full_synergy_changes_the_stats() {
+        let mut base = Run::new(1, ship("pulse"), BTreeMap::new());
+        let mut synced = Run::new(1, ship("pulse"), BTreeMap::new());
+        for (id, level) in [("overclock", 1), ("missile", 1), ("coolant", 1)] {
+            let m = Owned { id, rarity: crate::data::Rarity::Common, level };
+            synced.equip(m);
+        }
+        assert!(synced.stats().damage > base.stats().damage, "the overdrive set raises damage");
+        base.ascension = 4;
+        assert_eq!(base.stats().damage, Run::new(1, ship("pulse"), BTreeMap::new()).stats().damage,
+            "ascension must not secretly buff the player");
     }
 
     fn battle(stage: u32) -> Battle {

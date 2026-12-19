@@ -74,6 +74,12 @@ pub const START: Text = Text::new("开始游戏", "Start");
 pub const CONTINUE: Text = Text::new("继续", "Continue");
 pub const HANGAR: Text = Text::new("机库", "Hangar");
 pub const ENDLESS: Text = Text::new("无限挑战", "Endless");
+pub const CHALLENGE: Text = Text::new("挑战模式", "Challenges");
+pub const BOSS_RUSH: Text = Text::new("首领连战", "Boss rush");
+pub const DAILY: Text = Text::new("每日挑战", "Daily run");
+pub const ABYSS: Text = Text::new("深渊镜像", "Abyss");
+pub const ASCENSION: Text = Text::new("升华难度", "Ascension");
+pub const CODEX: Text = Text::new("图鉴", "Codex");
 pub const SETTINGS: Text = Text::new("设置", "Settings");
 pub const BACK: Text = Text::new("返回", "Back");
 pub const CONFIRM: Text = Text::new("确认", "Confirm");
@@ -179,6 +185,22 @@ pub const TO_HANGAR: Text = Text::new("返回机库", "Back to hangar");
 pub const ENDLESS_WAVE: Text = Text::new("波次", "Wave");
 pub const ENDLESS_LOCKED: Text = Text::new("击破最终核心后解锁", "Break the Final Core to unlock");
 
+// ---- Challenges --------------------------------------------------------
+
+pub const CHALLENGE_SUB: Text = Text::new("击破核心后的进阶挑战", "Post-game challenges");
+pub const ASCENSION_HINT: Text = Text::new("左右调整难度，A 以此难度出击", "Left/right to set tier, A to launch");
+pub const TIER: Text = Text::new("难度", "Tier");
+pub const BEST_RUSH: Text = Text::new("连战最高分", "Best rush");
+pub const BEST_DAILY: Text = Text::new("每日最高分", "Best daily");
+pub const ABYSS_DONE: Text = Text::new("已征服", "Conquered");
+pub const DAILY_TODAY: Text = Text::new("今日固定种子，所有玩家同一战场", "One fixed field for everyone today");
+pub const CODEX_SUB: Text = Text::new("图鉴 · 已发现", "Codex · discovered");
+pub const CODEX_ENEMIES: Text = Text::new("敌人", "Enemies");
+pub const CODEX_SHIPS: Text = Text::new("战机", "Fighters");
+pub const CODEX_UNKNOWN: Text = Text::new("未发现", "Undiscovered");
+/// Shown when fitting a module wakes a synergy.
+pub const SYNERGY_ON: Text = Text::new("套装激活", "Set active");
+
 // ---- Hints -------------------------------------------------------------
 
 pub const HINT_MOVE: Text = Text::new("方向键移动 · 按住 A 开火 · B 炸弹", "D-pad move · hold A to fire · B bombs");
@@ -194,13 +216,15 @@ mod tests {
     #[test]
     fn every_string_has_both_languages() {
         let all = [
-            CUT_1, CUT_2, CUT_3, SKIP, TITLE_SUB, START, CONTINUE, HANGAR, ENDLESS, SETTINGS, BACK, CONFIRM, CANCEL,
+            CUT_1, CUT_2, CUT_3, SKIP, TITLE_SUB, START, CONTINUE, HANGAR, ENDLESS, CHALLENGE, BOSS_RUSH, DAILY,
+            ABYSS, ASCENSION, CODEX, SETTINGS, BACK, CONFIRM, CANCEL,
             LANGUAGE, MUSIC, SFX, SHAKE, ON, OFF, RESET_SAVE, RESET_ASK, RESET_DONE, CHOOSE_SHIP, SHIP_LOCKED, TALENTS,
             SHARDS, COST, MAXED, BUY, NOT_ENOUGH, SECTOR, STAGE, BOSS, FINAL_BOSS, LAUNCH, CLEARED, RIFT, RIFT_DESC,
             RIFT_ENTER, RIFT_SKIP, RIFT_TIMER, CHECKPOINT, GET_READY, GO, WARNING, PAUSED, RESUME, QUIT_RUN, SCORE,
             COMBO, HULL, SHIELD, BOMB, STAGE_CLEAR, BOSS_DOWN, TIME, PICK_UPGRADE, LOOT, EQUIP, VICTORY, DEFEAT,
             RETREAT, SHARDS_EARNED, BEST, NEW_BEST, NEXT, TO_HANGAR, ENDLESS_WAVE, ENDLESS_LOCKED, HINT_MOVE,
-            HINT_MENU, HINT_PAUSE, SAVE_FAILED, LOADING,
+            HINT_MENU, HINT_PAUSE, SAVE_FAILED, LOADING, CHALLENGE_SUB, ASCENSION_HINT, TIER, BEST_RUSH,
+            BEST_DAILY, ABYSS_DONE, DAILY_TODAY, CODEX_SUB, CODEX_ENEMIES, CODEX_SHIPS, CODEX_UNKNOWN, SYNERGY_ON,
         ];
         for t in all {
             assert!(!t.zh.is_empty() && !t.en.is_empty());

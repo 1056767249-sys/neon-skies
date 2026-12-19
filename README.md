@@ -17,14 +17,24 @@ a tense arcade run on a handheld or on a desktop.
 - **Pressure**: every campaign stage runs at least eight waves of roughly
   twice the old enemy count, with four extra enemy types and gold-ringed
   elites that pay three times as much.
-- **10 fighters**: 3 to start with, the rest unlocked by clearing sectors or
-  bought with shards. Each has its own gun and trait.
+- **16 fighters**: 3 to start with, the rest unlocked by clearing sectors or
+  bought with shards. Each has its own gun and trait; the second batch adds
+  six new silhouettes and combinations.
 - **Run growth**: 14 upgrades offered three at a time after each stage, and
   16 weapon modules in 4 slots with four rarities and up to five levels.
+  Four cross-slot **synergies** wake up when their full set is fitted, adding
+  damage, bulk, escorts or critical chance.
 - **Permanent growth**: 9 talents bought with shards in the hangar.
+- **Post-game challenges**: unlocked after the Core falls — **Boss Rush**
+  (four sector bosses back to back), **Daily run** (one seed per calendar
+  day for everyone), the **Abyss** (a mirrored, denser campaign), and
+  **Ascension** (eight difficulty tiers that toughen hull and fire rate).
+- **Codex**: a 32-page discovery log of enemies and fighters, filled as you
+  play and completed when the Core falls.
 - **Presentation**: an opening cutscene, a title menu, the hangar, the sector
-  map, a battle HUD, and the upgrade, loot, result and settings screens, in
-  Simplified Chinese and English.
+  map, a battle HUD, and the upgrade, loot, result, challenge, codex and
+  settings screens, in Simplified Chinese and English. A baked nebula layer
+  and plated hull detail add depth to the sky without costing handhelds.
 - **Art and sound**: everything is drawn and synthesized at runtime, so the
   package carries no image or audio files. Every gun, bullet pattern, kill and
   hit has its own sound, over four music tracks.

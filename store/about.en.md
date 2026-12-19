@@ -33,9 +33,21 @@ gold-ringed elites worth three times the shards.
 Pick one of three upgrades, then take any module you found. Modules fill four
 slots — main gun, side guns, shield and engine — in four rarities, and a
 module of the same kind upgrades the one already fitted instead of replacing
-it. Shards buy permanent talents in the hangar, and they unlock the other
-seven fighters: three are yours from the start, the rest come from sector
+it. Fit every piece of a **synergy set** across different slots and its bonus
+wakes up: more damage, more hull and shield, extra escorts or critical chance.
+Shards buy permanent talents in the hangar, and they unlock the other
+thirteen fighters: three are yours from the start, the rest come from sector
 bosses or a shard price.
+
+## After the core falls
+
+Breaking the final core opens the **Challenges** menu. **Boss Rush** runs the
+four sector bosses back to back with an upgrade between each. **Daily run**
+gives everyone the same fixed seed for the calendar day. **Abyss** is a
+mirrored, denser campaign that ends on its own final core. **Ascension** lets
+you raise the difficulty through eight tiers — enemies gain hull and fire
+faster — and clearing a tier banks it. A 32-page **codex** fills with every
+enemy and fighter you meet, and is completed when the core falls.
 
 ## Tips
 

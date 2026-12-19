@@ -35,6 +35,17 @@ pub struct Save {
     pub core_broken: bool,
     pub best_score: u32,
     pub best_endless: u32,
+    /// Post-game records.
+    pub best_rush: u32,
+    pub best_daily: u32,
+    /// The ascension tier chosen for the next campaign run, 0..8.
+    pub ascension: u32,
+    /// The highest ascension tier whose campaign has been cleared.
+    pub ascension_cleared: u32,
+    /// Whether the mirrored abyss campaign has been finished.
+    pub abyss_cleared: bool,
+    /// Bit mask of codex entries the player has discovered.
+    pub codex: u32,
     pub runs: u32,
     /// Seconds played, in whole seconds.
     pub playtime: u64,
@@ -64,6 +75,12 @@ impl Default for Save {
             core_broken: false,
             best_score: 0,
             best_endless: 0,
+            best_rush: 0,
+            best_daily: 0,
+            ascension: 0,
+            ascension_cleared: 0,
+            abyss_cleared: false,
+            codex: 0,
             runs: 0,
             playtime: 0,
             lang: None,
@@ -122,6 +139,12 @@ impl Save {
                 "core" => self.core_broken = v == "1",
                 "best" => self.best_score = v.parse().unwrap_or(self.best_score),
                 "endless" => self.best_endless = v.parse().unwrap_or(self.best_endless),
+                "rush" => self.best_rush = v.parse().unwrap_or(self.best_rush),
+                "daily" => self.best_daily = v.parse().unwrap_or(self.best_daily),
+                "asc" => self.ascension = v.parse::<u32>().unwrap_or(self.ascension).min(8),
+                "asc_done" => self.ascension_cleared = v.parse::<u32>().unwrap_or(self.ascension_cleared).min(8),
+                "abyss" => self.abyss_cleared = v == "1",
+                "codex" => self.codex = v.parse().unwrap_or(self.codex),
                 "runs" => self.runs = v.parse().unwrap_or(self.runs),
                 "playtime" => self.playtime = v.parse().unwrap_or(self.playtime),
                 "lang" => self.lang = Lang::parse(v),
@@ -167,6 +190,12 @@ impl Save {
         out.push_str(&format!("core {}\n", self.core_broken as u8));
         out.push_str(&format!("best {}\n", self.best_score));
         out.push_str(&format!("endless {}\n", self.best_endless));
+        out.push_str(&format!("rush {}\n", self.best_rush));
+        out.push_str(&format!("daily {}\n", self.best_daily));
+        out.push_str(&format!("asc {}\n", self.ascension));
+        out.push_str(&format!("asc_done {}\n", self.ascension_cleared));
+        out.push_str(&format!("abyss {}\n", self.abyss_cleared as u8));
+        out.push_str(&format!("codex {}\n", self.codex));
         out.push_str(&format!("runs {}\n", self.runs));
         out.push_str(&format!("playtime {}\n", self.playtime));
         if let Some(lang) = self.lang {
@@ -248,6 +277,22 @@ impl Save {
             self.checkpoint = sector.min(4);
         }
         unlocked
+    }
+
+    /// Marks a codex entry discovered. `index` is 0..32: enemies occupy the
+    /// first sixteen bits and fighters the next sixteen.
+    pub fn discover(&mut self, index: u32) {
+        if index < 32 {
+            self.codex |= 1u32 << index;
+        }
+    }
+
+    pub fn discovered(&self, index: u32) -> bool {
+        index < 32 && (self.codex & (1u32 << index)) != 0
+    }
+
+    pub fn codex_count(&self) -> u32 {
+        self.codex.count_ones()
     }
 
     /// Records a finished run and adds its shards.

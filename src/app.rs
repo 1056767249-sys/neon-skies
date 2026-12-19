@@ -6,7 +6,7 @@ use crate::art::{self, Backdrop};
 use crate::audio::{Audio, Sfx, Track};
 use crate::data::{self, Owned};
 use crate::fx::Fx;
-use crate::game::{Battle, Event, Fit, Phase, Run, SideKind};
+use crate::game::{Battle, Event, Fit, Mode, Phase, Run, SideKind};
 use crate::gfx::{self, rgb};
 use crate::input::{Controls, Pad};
 use crate::levels::{self, Kind, Sector};
@@ -30,6 +30,10 @@ pub enum Screen {
     Loot,
     /// The end of a run.
     Result,
+    /// Post-game mode picker: boss rush, daily seed, abyss, ascension.
+    Challenge,
+    /// The in-run codex of everything discovered.
+    Codex,
     Settings,
 }
 
@@ -46,6 +50,8 @@ pub enum TitleItem {
     Start,
     Hangar,
     Endless,
+    /// Post-game challenges and the codex, once the Core has been broken.
+    Challenge,
     Settings,
 }
 
@@ -56,6 +62,7 @@ impl TitleItem {
             TitleItem::Start => text::START.get(lang),
             TitleItem::Hangar => text::HANGAR.get(lang),
             TitleItem::Endless => text::ENDLESS.get(lang),
+            TitleItem::Challenge => text::CHALLENGE.get(lang),
             TitleItem::Settings => text::SETTINGS.get(lang),
         }
     }
@@ -66,7 +73,41 @@ impl TitleItem {
             TitleItem::Start => art::CYAN,
             TitleItem::Hangar => art::MAGENTA,
             TitleItem::Endless => art::ORANGE,
-            TitleItem::Settings => art::VIOLET,
+            TitleItem::Challenge => art::YELLOW,
+            TitleItem::Settings => art::DIM,
+        }
+    }
+}
+
+/// One row in the post-game challenge picker.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChallengeItem {
+    BossRush,
+    Daily,
+    Abyss,
+    Ascension,
+    Codex,
+    Back,
+}
+
+impl ChallengeItem {
+    pub const ALL: [ChallengeItem; 6] = [
+        ChallengeItem::BossRush,
+        ChallengeItem::Daily,
+        ChallengeItem::Abyss,
+        ChallengeItem::Ascension,
+        ChallengeItem::Codex,
+        ChallengeItem::Back,
+    ];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            ChallengeItem::BossRush => text::BOSS_RUSH.get(lang),
+            ChallengeItem::Daily => text::DAILY.get(lang),
+            ChallengeItem::Abyss => text::ABYSS.get(lang),
+            ChallengeItem::Ascension => text::ASCENSION.get(lang),
+            ChallengeItem::Codex => text::CODEX.get(lang),
+            ChallengeItem::Back => text::BACK.get(lang),
         }
     }
 }
@@ -250,6 +291,9 @@ impl App {
         // Always open. Endless used to appear only after the core was broken,
         // which meant a player who never finished the campaign never saw it.
         items.push(TitleItem::Endless);
+        if self.save.core_broken {
+            items.push(TitleItem::Challenge);
+        }
         items.push(TitleItem::Settings);
         items
     }
@@ -341,6 +385,8 @@ impl App {
             Screen::Upgrade => self.update_upgrade(c),
             Screen::Loot => self.update_loot(c),
             Screen::Result => self.update_result(c),
+            Screen::Challenge => self.update_challenge(c),
+            Screen::Codex => self.update_codex(c),
             Screen::Settings => self.update_settings(c),
         }
     }
@@ -378,13 +424,82 @@ impl App {
             self.audio.play(Sfx::UiOk);
             match items[self.cursor.min(n - 1)] {
                 TitleItem::Continue => {
-                    self.start_run(false, self.next_stage());
+                    self.start_run(Mode::Campaign, self.next_stage());
                 }
-                TitleItem::Start => self.start_run(false, 1),
+                TitleItem::Start => self.start_run(Mode::Campaign, 1),
                 TitleItem::Hangar => self.go(Screen::Hangar),
-                TitleItem::Endless => self.start_run(true, 1),
+                TitleItem::Endless => self.start_run(Mode::Endless, 1),
+                TitleItem::Challenge => self.go(Screen::Challenge),
                 TitleItem::Settings => self.go(Screen::Settings),
             }
+        }
+    }
+
+    // ---- Challenge picker ----------------------------------------------
+
+    fn update_challenge(&mut self, c: &Controls) {
+        let n = ChallengeItem::ALL.len();
+        if c.nav(Pad::Up) {
+            self.cursor = (self.cursor + n - 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.nav(Pad::Down) {
+            self.cursor = (self.cursor + 1) % n;
+            self.audio.play(Sfx::UiMove);
+        }
+        // Left/right on the ascension row sets the difficulty tier.
+        if self.cursor == 3 {
+            let step = if c.nav(Pad::Right) { 1 } else if c.nav(Pad::Left) { -1 } else { 0 };
+            if step != 0 {
+                self.save.ascension = (self.save.ascension as i32 + step).clamp(0, 8) as u32;
+                self.save.store();
+                self.audio.play(Sfx::UiMove);
+            }
+        }
+        if c.pressed(Pad::A) {
+            match ChallengeItem::ALL[self.cursor.min(n - 1)] {
+                ChallengeItem::BossRush => {
+                    self.audio.play(Sfx::UiOk);
+                    self.start_run(Mode::BossRush, 1);
+                }
+                ChallengeItem::Daily => {
+                    self.audio.play(Sfx::UiOk);
+                    self.start_run(Mode::Daily, 1);
+                }
+                ChallengeItem::Abyss => {
+                    self.audio.play(Sfx::UiOk);
+                    self.start_run(Mode::Abyss, 1);
+                }
+                ChallengeItem::Ascension => {
+                    self.audio.play(Sfx::UiOk);
+                    self.start_run(Mode::Campaign, 1);
+                }
+                ChallengeItem::Codex => {
+                    self.audio.play(Sfx::UiOk);
+                    self.go(Screen::Codex);
+                }
+                ChallengeItem::Back => {
+                    self.audio.play(Sfx::UiBack);
+                    self.go(Screen::Title);
+                }
+            }
+        }
+        if c.pressed(Pad::B) {
+            self.audio.play(Sfx::UiBack);
+            self.go(Screen::Title);
+        }
+    }
+
+    // ---- Codex ---------------------------------------------------------
+
+    fn update_codex(&mut self, c: &Controls) {
+        if c.nav(Pad::Left) || c.nav(Pad::Right) || c.nav(Pad::Up) || c.nav(Pad::Down) {
+            self.cursor = (self.cursor + 1) % 3;
+            self.audio.play(Sfx::UiMove);
+        }
+        if c.pressed(Pad::A) || c.pressed(Pad::B) {
+            self.audio.play(Sfx::UiBack);
+            self.go(Screen::Challenge);
         }
     }
 
@@ -455,7 +570,7 @@ impl App {
             if rift {
                 self.audio.play(Sfx::RiftEnter);
             }
-            self.start_run(false, stage);
+            self.start_run(Mode::Campaign, stage);
         }
         if c.pressed(Pad::B) {
             self.audio.play(Sfx::UiBack);
@@ -465,12 +580,33 @@ impl App {
 
     // ---- A run ----------------------------------------------------------
 
-    /// Starts a run at `stage`, or at wave 1 of the endless mode.
-    fn start_run(&mut self, endless: bool, stage: u32) {
+    /// Unlocks every codex page at once, the reward for breaking the Core.
+    fn discover_all(&mut self) {
+        for i in 0..32 {
+            self.save.discover(i);
+        }
+        self.save.store();
+    }
+
+    /// Starts a run at `stage` in the given mode.
+    fn start_run(&mut self, mode: Mode, stage: u32) {
         let ship = self.save.flying();
-        let mut run = Run::new(self.seed, ship, self.save.talents.clone());
-        run.endless = endless;
-        if endless {
+        // Flying a fighter enters it in the codex.
+        if let Some(pos) = data::SHIPS.iter().position(|s| s.id == ship.id) {
+            self.save.discover(16 + pos as u32);
+        }
+        // A daily run takes its seed from today's date; ascension runs carry
+        // the difficulty tier chosen in the challenge picker.
+        let seed = if mode == Mode::Daily {
+            self.daily_seed()
+        } else {
+            self.seed
+        };
+        let mut run = Run::new(seed, ship, self.save.talents.clone());
+        run.mode = mode;
+        run.endless = mode == Mode::Endless;
+        run.ascension = if mode == Mode::Campaign { self.save.ascension } else { 0 };
+        if run.endless {
             run.wave = 1;
         } else {
             run.stage = stage.clamp(1, levels::FINAL_STAGE);
@@ -483,15 +619,44 @@ impl App {
         self.start_stage();
     }
 
+    /// The local calendar date, packed into a seed. Uses libc-free arithmetic
+    /// on the Unix day count so the handheld needs no time libraries.
+    fn daily_seed(&self) -> u64 {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let days = secs / 86400;
+        // Convert the day count into a civil date by the standard algorithm.
+        let z = days as i64 + 719468;
+        let era = if z >= 0 { z } else { z - 146096 } / 146097;
+        let doe = z - era * 146097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = mp + if mp < 10 { 3 } else { -9 };
+        let year = (y + if m <= 2 { 1 } else { 0 }) as u32;
+        levels::daily_seed(year, m as u32, d as u32)
+    }
+
     /// Builds the next stage and puts the player into it.
     fn start_stage(&mut self) {
         let Some(run) = self.run.as_ref() else { return };
-        let stage = if run.endless {
-            levels::endless_wave(run.wave, run.seed)
-        } else if self.rift {
-            levels::rift_stage(Sector::of(run.stage), run.seed, Sector::of(run.stage).number() - 1)
-        } else {
-            levels::campaign_stage(run.stage, run.seed)
+        let stage = match run.mode {
+            Mode::Endless => levels::endless_wave(run.wave, run.seed),
+            Mode::BossRush => {
+                if run.stage > 4 {
+                    levels::boss_rush_stage(0, run.seed)
+                } else {
+                    levels::boss_rush_stage(run.stage - 1, run.seed)
+                }
+            }
+            Mode::Abyss => levels::abyss_stage(run.stage - 1, run.seed),
+            Mode::Daily => levels::campaign_stage(run.stage, run.seed),
+            Mode::Campaign if self.rift => {
+                levels::rift_stage(Sector::of(run.stage), run.seed, Sector::of(run.stage).number() - 1)
+            }
+            Mode::Campaign => levels::campaign_stage(run.stage, run.seed),
         };
         let carry = self.battle.as_ref().map(|b| b.vitals());
         let battle = Battle::with_vitals(run.clone(), stage, carry);
@@ -593,6 +758,9 @@ impl App {
                 }
                 Event::Killed(k, x, y) => {
                     self.audio.play(Sfx::Kill(k));
+                    if !self.save.discovered(k.index()) {
+                        self.save.discover(k.index());
+                    }
                     let c = rgb(art::enemy_color(k));
                     self.fx.spark(x, y, c, 14, 150.0);
                     self.fx.debris(x, y, c, 6, 90.0);
@@ -691,28 +859,54 @@ impl App {
         self.last_fit = None;
 
         let mut victory = false;
-        if run.endless {
-            run.wave += 1;
-        } else if self.rift {
-            self.rift = false;
-        } else {
-            self.save.cleared = self.save.cleared.max(run.stage);
-            if matches!(kind, Kind::Boss | Kind::Final) {
-                let unlocked = self.save.clear_sector(Sector::of(run.stage).number());
-                if !unlocked.is_empty() {
-                    self.unlocked = unlocked;
-                }
-                if kind == Kind::Final {
-                    self.save.core_broken = true;
+        match run.mode {
+            Mode::Endless => run.wave += 1,
+            Mode::Daily => {
+                // One fixed field a day: clearing it is the whole run.
+                self.save.best_daily = self.save.best_daily.max(run.score);
+                victory = true;
+            }
+            Mode::BossRush => {
+                run.stage += 1;
+                if run.stage > 4 {
+                    self.save.best_rush = self.save.best_rush.max(run.score);
                     victory = true;
                 }
-                self.save.store();
-                if self.save.failed {
-                    self.say(text::SAVE_FAILED);
+            }
+            Mode::Abyss => {
+                run.stage += 1;
+                if run.stage > 9 {
+                    self.save.abyss_cleared = true;
+                    victory = true;
                 }
             }
-            if !victory {
-                run.stage += 1;
+            Mode::Campaign if self.rift => self.rift = false,
+            Mode::Campaign => {
+                self.save.cleared = self.save.cleared.max(run.stage);
+                if matches!(kind, Kind::Boss | Kind::Final) {
+                    let unlocked = self.save.clear_sector(Sector::of(run.stage).number());
+                    if !unlocked.is_empty() {
+                        self.unlocked = unlocked;
+                    }
+                    if kind == Kind::Final {
+                        if !self.save.core_broken {
+                            self.discover_all();
+                        }
+                        self.save.core_broken = true;
+                        // Clearing the core at this ascension tier banks it.
+                        if run.ascension >= self.save.ascension_cleared {
+                            self.save.ascension_cleared = run.ascension;
+                        }
+                        victory = true;
+                    }
+                    self.save.store();
+                    if self.save.failed {
+                        self.say(text::SAVE_FAILED);
+                    }
+                }
+                if !victory {
+                    run.stage += 1;
+                }
             }
         }
         self.run = Some(run);
@@ -779,6 +973,18 @@ impl App {
             let fit = if c.pressed(Pad::A) {
                 let fit = self.run.as_mut().map(|r| r.fit(found)).unwrap_or(Fit::Maxed);
                 self.audio.play(Sfx::Module(found.rarity));
+                // If this module completed a set, tell the player: the bonus
+                // is otherwise invisible until they notice the numbers.
+                let woke = self.run.as_ref().map(|r| {
+                    data::active_synergies(&r.modules)
+                        .iter()
+                        .find(|s| s.needs.contains(&found.id))
+                        .map(|s| s.name.get(self.lang))
+                }).flatten();
+                if let Some(name) = woke {
+                    self.say(text::SYNERGY_ON);
+                    self.note = Some((format!("{} · {}", text::SYNERGY_ON.get(self.lang), name), 2.8));
+                }
                 fit
             } else {
                 self.audio.play(Sfx::UiBack);
@@ -803,6 +1009,13 @@ impl App {
         let Some(run) = self.run.take() else { return };
         let best = self.save.best_score;
         let wave = if run.endless { run.wave } else { 0 };
+        // Bank the mode-specific best even on a defeat: a hard-fought daily
+        // or boss rush still counts for the player's record.
+        match run.mode {
+            Mode::Daily => self.save.best_daily = self.save.best_daily.max(run.score),
+            Mode::BossRush => self.save.best_rush = self.save.best_rush.max(run.score),
+            _ => {}
+        }
         self.save.finish_run(run.score, run.shards, wave);
         self.save.playtime += run.time as u64;
         self.save.store();
@@ -971,42 +1184,70 @@ impl App {
                 self.go(Screen::Map);
             }
             "settings" => self.go(Screen::Settings),
+            "challenge" => {
+                self.save.core_broken = true;
+                self.save.best_rush = 24_600;
+                self.save.best_daily = 12_300;
+                self.save.ascension = 3;
+                self.go(Screen::Challenge);
+            }
+            "codex" => {
+                self.discover_all();
+                self.cursor = 0;
+                self.go(Screen::Codex);
+            }
+            "bossrush" => {
+                self.start_run(Mode::BossRush, 1);
+                self.stock_modules();
+                self.simulate(3.0);
+            }
+            "abyss" => {
+                self.start_run(Mode::Abyss, 3);
+                self.stock_modules();
+                self.simulate(4.0);
+            }
+            "ascension" => {
+                self.save.ascension = 8;
+                self.start_run(Mode::Campaign, 12);
+                self.stock_modules();
+                self.simulate(4.0);
+            }
             "upgrade" => {
-                self.start_run(false, 3);
+                self.start_run(Mode::Campaign, 3);
                 self.finish_stage();
             }
             "loot" => {
-                self.start_run(false, 3);
+                self.start_run(Mode::Campaign, 3);
                 if let Some(b) = self.battle.as_mut() {
                     b.loot.push(Owned { id: "wingman", rarity: data::Rarity::Epic, level: 1 });
                 }
                 self.finish_stage();
             }
             "result" => {
-                self.start_run(false, 5);
+                self.start_run(Mode::Campaign, 5);
                 self.simulate(20.0);
                 self.end_run(Outcome::Defeat);
             }
             "boss" => {
-                self.start_run(false, 8);
+                self.start_run(Mode::Campaign, 8);
                 self.stock_modules();
                 self.simulate(16.0);
             }
             "combat" => {
-                self.start_run(false, 12);
+                self.start_run(Mode::Campaign, 12);
                 self.stock_modules();
                 self.simulate(6.0);
             }
             "rift" => {
                 self.rift = true;
-                self.start_run(false, 9);
+                self.start_run(Mode::Campaign, 9);
                 self.stock_modules();
                 self.simulate(7.0);
             }
             "elite" => {
                 // A still life of every new hull, with an elite leading them,
                 // so a visual check does not depend on the spawn roll.
-                self.start_run(false, 25);
+                self.start_run(Mode::Campaign, 25);
                 self.stock_modules();
                 // The first two seconds are the "sortie" banner, not play.
                 self.simulate(3.6);
@@ -1151,7 +1392,7 @@ mod tests {
     #[test]
     fn a_retreat_banks_what_the_stage_earned() {
         let mut a = app();
-        a.start_run(false, 5);
+        a.start_run(Mode::Campaign, 5);
         a.simulate(12.0);
         let earned = a.battle.as_ref().map_or(0, |b| b.run.score);
         a.end_run(Outcome::Retreat);
@@ -1164,7 +1405,7 @@ mod tests {
     /// fighter on the field where the scene is a battle.
     #[test]
     fn every_posed_scene_is_ready_to_draw() {
-        for scene in ["cutscene", "title", "hangar", "map", "combat", "boss", "rift", "upgrade", "loot", "result", "settings"] {
+        for scene in ["cutscene", "title", "hangar", "map", "combat", "boss", "rift", "elite", "upgrade", "loot", "result", "settings", "challenge", "codex", "bossrush", "abyss", "ascension"] {
             let mut a = app();
             a.pose(scene);
             let expected = match scene {
@@ -1176,6 +1417,8 @@ mod tests {
                 "loot" => Screen::Loot,
                 "result" => Screen::Result,
                 "settings" => Screen::Settings,
+                "challenge" => Screen::Challenge,
+                "codex" => Screen::Codex,
                 _ => Screen::Battle,
             };
             assert_eq!(a.screen, expected, "scene {scene}");

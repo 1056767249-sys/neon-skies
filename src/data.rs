@@ -158,7 +158,7 @@ pub struct Ship {
     pub sector: u32,
 }
 
-pub const SHIPS: [Ship; 10] = [
+pub const SHIPS: [Ship; 16] = [
     Ship {
         id: "pulse",
         name: Text::new("脉冲", "Pulse"),
@@ -307,6 +307,97 @@ pub const SHIPS: [Ship; 10] = [
         bombs: 3,
         color: 0xFF7BF0,
         price: 4200,
+        sector: 0,
+    },
+    // ---- The second batch: six frames earned with shards ---------------
+    Ship {
+        id: "nova",
+        name: Text::new("新星", "Nova"),
+        blurb: Text::new("重型爆裂弹，擦弹时回复护盾。", "Heavy burst shells; grazing rebuilds the shield."),
+        gun: Gun::Burst,
+        trait_: Trait::Regen,
+        speed: 172.0,
+        hull: 4,
+        shield: 2,
+        power: 1.3,
+        bombs: 2,
+        color: 0xFF9F4A,
+        price: 5200,
+        sector: 0,
+    },
+    Ship {
+        id: "specter",
+        name: Text::new("幽影", "Specter"),
+        blurb: Text::new("穿甲光束，机体极小难以命中。", "A piercing beam on a hull too small to hit."),
+        gun: Gun::Pierce,
+        trait_: Trait::Tiny,
+        speed: 210.0,
+        hull: 2,
+        shield: 1,
+        power: 1.15,
+        bombs: 2,
+        color: 0x8A7BFF,
+        price: 6400,
+        sector: 0,
+    },
+    Ship {
+        id: "tempest",
+        name: Text::new("风暴", "Tempest"),
+        blurb: Text::new("密集散射，每关首发免疫。", "A dense spread, with the first hit each stage absorbed."),
+        gun: Gun::Spread,
+        trait_: Trait::Aegis,
+        speed: 198.0,
+        hull: 3,
+        shield: 2,
+        power: 0.95,
+        bombs: 3,
+        color: 0x4DE0C0,
+        price: 7800,
+        sector: 0,
+    },
+    Ship {
+        id: "vanguard",
+        name: Text::new("先锋", "Vanguard"),
+        blurb: Text::new("高速追踪弹，击坠掉落更多碎片。", "Fast seekers; kills drop extra shards."),
+        gun: Gun::Seeker,
+        trait_: Trait::Scavenger,
+        speed: 220.0,
+        hull: 3,
+        shield: 1,
+        power: 1.0,
+        bombs: 2,
+        color: 0xFFD24A,
+        price: 9200,
+        sector: 0,
+    },
+    Ship {
+        id: "obelisk",
+        name: Text::new("方尖", "Obelisk"),
+        blurb: Text::new("扩张环幕，护盾破碎时清场。", "Expanding rings; the shield break clears nearby fire."),
+        gun: Gun::Ring,
+        trait_: Trait::Graze,
+        speed: 168.0,
+        hull: 5,
+        shield: 2,
+        power: 1.25,
+        bombs: 2,
+        color: 0x5AA8FF,
+        price: 11000,
+        sector: 0,
+    },
+    Ship {
+        id: "zenith",
+        name: Text::new("天顶", "Zenith"),
+        blurb: Text::new("贯穿针弹，蓄能越久越强。", "Piercing needles that strengthen as the trigger is held."),
+        gun: Gun::Needle,
+        trait_: Trait::Charge,
+        speed: 205.0,
+        hull: 3,
+        shield: 2,
+        power: 1.1,
+        bombs: 3,
+        color: 0xFF5FE0,
+        price: 13000,
         sector: 0,
     },
 ];
@@ -477,6 +568,82 @@ pub fn module_by_id(id: &str) -> Option<&'static Module> {
     MODULES.iter().find(|m| m.id == id)
 }
 
+// ---- Synergies ---------------------------------------------------------
+//
+// A synergy is a set of module ids. Fit every member and its bonus wakes up,
+// on top of each module's own effect. They reward keeping a build together
+// instead of always taking the single strongest module in a slot.
+
+/// What a completed set does.
+#[derive(Clone, Copy, Debug)]
+pub enum SynergyEffect {
+    /// Multiplies all damage.
+    Damage(f32),
+    /// Adds to maximum hull and shield.
+    Bulk(i32, i32),
+    /// Adds to critical chance.
+    Crit(f32),
+    /// Adds a wingman and a missile pod.
+    Escort,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Synergy {
+    pub id: &'static str,
+    pub name: Text,
+    pub desc: Text,
+    /// Every one of these must be fitted; the slots do not matter.
+    pub needs: &'static [&'static str],
+    pub effect: SynergyEffect,
+    pub color: u32,
+}
+
+// Each set spans three different slots so all of its pieces can be fitted
+// at once: there are only four slots, and one module per slot.
+pub const SYNERGIES: [Synergy; 4] = [
+    Synergy {
+        id: "overdrive",
+        name: Text::new("超频矩阵", "Overdrive Matrix"),
+        desc: Text::new("超频线圈 + 导弹舱 + 冷却回路：伤害 +35%", "Overclock + Missile + Coolant: +35% damage"),
+        needs: &["overclock", "missile", "coolant"],
+        effect: SynergyEffect::Damage(0.35),
+        color: 0xFFB02E,
+    },
+    Synergy {
+        id: "bulwark",
+        name: Text::new("固守壁垒", "Bulwark"),
+        desc: Text::new("装甲板 + 护盾无人机 + 陀螺仪：机体 +2，护盾 +2", "Plating + Shield Drone + Gyro: +2 hull, +2 shield"),
+        needs: &["plating", "drone", "gyro"],
+        effect: SynergyEffect::Bulk(2, 2),
+        color: 0x35E0FF,
+    },
+    Synergy {
+        id: "swarm",
+        name: Text::new("蜂群协议", "Swarm Protocol"),
+        desc: Text::new("分束棱镜 + 僚机 + 加力燃烧室：追加僚机与导弹", "Splitter + Wingman + Afterburner: an extra wingman and missiles"),
+        needs: &["splitter", "wingman", "afterburner"],
+        effect: SynergyEffect::Escort,
+        color: 0x7CFF6B,
+    },
+    Synergy {
+        id: "precision",
+        name: Text::new("精准回路", "Precision Loop"),
+        desc: Text::new("聚焦透镜 + 磁吸线圈 + 冷却回路：暴击 +18%", "Focusing + Magnet + Coolant: +18% critical chance"),
+        needs: &["focusing", "magnet", "coolant"],
+        effect: SynergyEffect::Crit(0.18),
+        color: 0xFF4FD8,
+    },
+];
+
+/// Which synergies are active for a set of four fitted modules.
+pub fn active_synergies(modules: &[Option<Owned>; 4]) -> Vec<&'static Synergy> {
+    let fitted: Vec<&str> = modules.iter().flatten().map(|m| m.id).collect();
+    SYNERGIES
+        .iter()
+        .filter(|s| s.needs.iter().all(|need| fitted.contains(need)))
+        .collect()
+}
+
 /// A module the player has found: which one, how rare, how far upgraded.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Owned {
@@ -590,15 +757,41 @@ mod tests {
 
     #[test]
     fn ten_fighters_with_distinct_ids_and_guns() {
-        assert_eq!(SHIPS.len(), 10);
+        assert_eq!(SHIPS.len(), 16);
         let mut ids: Vec<&str> = SHIPS.iter().map(|s| s.id).collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 10, "ids must be distinct");
-        let mut guns: Vec<Gun> = SHIPS.iter().map(|s| s.gun).collect();
+        assert_eq!(ids.len(), 16, "ids must be distinct");
+        // The first ten fighters each field a distinct gun; the second batch
+        // reuses guns with new traits and hulls, so variety comes from the
+        // combination rather than requiring ten more weapon types.
+        let mut guns: Vec<Gun> = SHIPS.iter().take(10).map(|s| s.gun).collect();
         guns.sort_by_key(|g| *g as u8);
         guns.dedup();
-        assert_eq!(guns.len(), 10, "each fighter has its own gun");
+        assert_eq!(guns.len(), 10, "the original ten still cover every gun");
+    }
+
+    #[test]
+    fn synergies_need_all_their_modules() {
+        for s in &SYNERGIES {
+            assert!(s.needs.len() >= 2, "{} needs a real combination", s.id);
+            assert!(s.needs.iter().all(|id| module_by_id(id).is_some()), "{} names known modules", s.id);
+            assert!(!s.name.get(crate::text::Lang::Zh).is_empty() && !s.desc.get(crate::text::Lang::En).is_empty(), "{} is named and described", s.id);
+            assert_ne!(s.color, 0, "{} has a colour", s.id);
+            // No two pieces may share a slot, or the set could never be worn.
+            let mut slots: Vec<Slot> = s.needs.iter().map(|id| module_by_id(id).unwrap().slot).collect();
+            slots.sort_by_key(|sl| *sl as u8);
+            slots.dedup();
+            assert_eq!(slots.len(), s.needs.len(), "{} has a slot conflict", s.id);
+        }
+        // A part set does not wake a synergy.
+        let mut modules: [Option<Owned>; 4] = [None; 4];
+        modules[0] = Some(Owned { id: "overclock", rarity: Rarity::Common, level: 1 });
+        assert!(active_synergies(&modules).is_empty());
+        // The full set does: overclock(Main), missile(Side), coolant(Engine).
+        modules[1] = Some(Owned { id: "missile", rarity: Rarity::Common, level: 1 });
+        modules[3] = Some(Owned { id: "coolant", rarity: Rarity::Common, level: 1 });
+        assert!(active_synergies(&modules).iter().any(|s| s.id == "overdrive"));
     }
 
     #[test]

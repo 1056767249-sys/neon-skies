@@ -128,10 +128,18 @@ pub enum Enemy {
     Hunter,
     /// A small, quick wisp that fires from close range.
     Wisp,
+    /// A mirror drone that weaves a crossing lattice of needles.
+    Prism,
+    /// A crawling mine-layer that seeds the field with slow orbs.
+    Crawler,
+    /// A heavy turret that fires a counter-rotating double spiral.
+    Gyre,
+    /// A fast flanker that loops around the player before lunging.
+    Falcon,
 }
 
 impl Enemy {
-    pub const ALL: [Enemy; 12] = [
+    pub const ALL: [Enemy; 16] = [
         Enemy::Drone,
         Enemy::Weaver,
         Enemy::Turret,
@@ -144,6 +152,10 @@ impl Enemy {
         Enemy::Bomber,
         Enemy::Hunter,
         Enemy::Wisp,
+        Enemy::Prism,
+        Enemy::Crawler,
+        Enemy::Gyre,
+        Enemy::Falcon,
     ];
 
     /// Hit points before the stage's scaling.
@@ -161,6 +173,10 @@ impl Enemy {
             Enemy::Bomber => 24.0,
             Enemy::Hunter => 14.0,
             Enemy::Wisp => 8.0,
+            Enemy::Prism => 15.0,
+            Enemy::Crawler => 22.0,
+            Enemy::Gyre => 34.0,
+            Enemy::Falcon => 13.0,
         }
     }
 
@@ -179,6 +195,10 @@ impl Enemy {
             Enemy::Bomber => 15.0,
             Enemy::Hunter => 11.0,
             Enemy::Wisp => 8.0,
+            Enemy::Prism => 11.0,
+            Enemy::Crawler => 14.0,
+            Enemy::Gyre => 18.0,
+            Enemy::Falcon => 10.0,
         }
     }
 
@@ -197,6 +217,10 @@ impl Enemy {
             Enemy::Bomber => 7,
             Enemy::Hunter => 4,
             Enemy::Wisp => 2,
+            Enemy::Prism => 5,
+            Enemy::Crawler => 7,
+            Enemy::Gyre => 10,
+            Enemy::Falcon => 5,
         }
     }
 
@@ -219,7 +243,16 @@ impl Enemy {
             Enemy::Bomber => Text::new("爆弹", "Bomber"),
             Enemy::Hunter => Text::new("猎手", "Hunter"),
             Enemy::Wisp => Text::new("幽光", "Wisp"),
+            Enemy::Prism => Text::new("棱镜", "Prism"),
+            Enemy::Crawler => Text::new("爬行者", "Crawler"),
+            Enemy::Gyre => Text::new("漩涡", "Gyre"),
+            Enemy::Falcon => Text::new("游隼", "Falcon"),
         }
+    }
+
+    /// Its position in `ALL`, for the codex and the sound table.
+    pub fn index(self) -> u32 {
+        Enemy::ALL.iter().position(|e| *e == self).unwrap_or(0) as u32
     }
 
     /// Which sectors field it.
@@ -234,6 +267,10 @@ impl Enemy {
             Enemy::Lancer => matches!(sector, Sector::Ring | Sector::Reactor | Sector::Core),
             Enemy::Bomber => matches!(sector, Sector::Reactor | Sector::Core),
             Enemy::Hunter | Enemy::Wisp => true,
+            // The new four are the deep-sector and abyss pool: they only
+            // appear from the second sector on, so the opening stays readable.
+            Enemy::Prism | Enemy::Falcon => matches!(sector, Sector::Ring | Sector::Reactor | Sector::Core),
+            Enemy::Crawler | Enemy::Gyre => matches!(sector, Sector::Reactor | Sector::Core),
         }
     }
 }
@@ -294,6 +331,10 @@ impl Pattern {
             Enemy::Bomber => Pattern::Orb,
             Enemy::Hunter => Pattern::Curve,
             Enemy::Wisp => Pattern::Aimed,
+            Enemy::Prism => Pattern::Fan,
+            Enemy::Crawler => Pattern::Orb,
+            Enemy::Gyre => Pattern::Spiral,
+            Enemy::Falcon => Pattern::Lance,
         }
     }
 }
@@ -411,6 +452,8 @@ fn templates(sector: Sector) -> &'static [(Enemy, u32, Motion)] {
             (Enemy::Brute, 2, Motion::Hold),
             (Enemy::Lancer, 3, Motion::Dive),
             (Enemy::Hunter, 4, Motion::Weave),
+            (Enemy::Prism, 3, Motion::Weave),
+            (Enemy::Falcon, 2, Motion::Orbit),
         ],
         Sector::Reactor => &[
             (Enemy::Spinner, 2, Motion::Hold),
@@ -421,6 +464,9 @@ fn templates(sector: Sector) -> &'static [(Enemy, u32, Motion)] {
             (Enemy::Brute, 2, Motion::Hold),
             (Enemy::Bomber, 2, Motion::Hold),
             (Enemy::Lancer, 4, Motion::Dive),
+            (Enemy::Crawler, 2, Motion::Hold),
+            (Enemy::Prism, 4, Motion::Weave),
+            (Enemy::Gyre, 1, Motion::Hold),
         ],
         Sector::Core => &[
             (Enemy::Spinner, 3, Motion::Orbit),
@@ -431,6 +477,10 @@ fn templates(sector: Sector) -> &'static [(Enemy, u32, Motion)] {
             (Enemy::Turret, 4, Motion::Hold),
             (Enemy::Bomber, 3, Motion::Orbit),
             (Enemy::Wisp, 6, Motion::Weave),
+            (Enemy::Gyre, 2, Motion::Hold),
+            (Enemy::Crawler, 3, Motion::Hold),
+            (Enemy::Falcon, 3, Motion::Orbit),
+            (Enemy::Prism, 4, Motion::Weave),
         ],
     }
 }
@@ -538,6 +588,10 @@ fn fire_interval(enemy: Enemy, sector: Sector, depth: u32) -> f32 {
         Enemy::Bomber => 3.6,
         Enemy::Hunter => 2.2,
         Enemy::Wisp => 1.8,
+        Enemy::Prism => 2.0,
+        Enemy::Crawler => 3.0,
+        Enemy::Gyre => 0.62,
+        Enemy::Falcon => 2.4,
     };
     let pressure = sector.pressure() * (1.0 + depth as f32 * 0.02);
     (base / pressure).max(0.3)
@@ -696,6 +750,97 @@ pub fn endless_wave(wave: u32, seed: u64) -> Stage {
     Stage { index: wave, sector, kind: Kind::Endless(wave), waves: vec![Wave { at: 0.6, spawns }], length, boss_hp: 0.0, limit: 0.0 }
 }
 
+/// A seed fixed to the calendar day, so everyone playing today gets the
+/// same field. Takes the day as `(year, month, day)` to stay independent of
+/// the machine's clock API; callers pass `chrono`-free local date parts.
+pub fn daily_seed(year: u32, month: u32, day: u32) -> u64 {
+    let mut h = 0xDA11_7EED_0000_0000u64;
+    h ^= (year as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= (month as u64).wrapping_mul(0x85EB_CA6B_C2B2_9F1F);
+    h ^= (day as u64).wrapping_mul(0xC2B2_AE3D_27E4_8FB0);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xFF51_AFD7_8D55_5A4D);
+    h ^= h >> 29;
+    h
+}
+
+/// A boss-rush stage: one of the four sector bosses, no escorts, so the
+/// gauntlet is pure pattern-reading. `index` runs 0..4.
+pub fn boss_rush_stage(index: u32, seed: u64) -> Stage {
+    let sector = Sector::ALL[(index % 4) as usize];
+    let stage = (index % 4 + 1) * BOSS_EVERY;
+    let mut rng = Rng::for_stage(seed ^ 0x8055_5255, 100 + index);
+    let boss_hp = 360.0 * (1.0 + sector.number() as f32 * 0.8);
+    let (enemy, _, motion) = templates(sector)[rng.below(templates(sector).len() as u32) as usize];
+    let mut spawns = Vec::new();
+    // A single warm-up group; the boss follows immediately after.
+    for j in 0..3 {
+        spawns.push(Spawn {
+            enemy,
+            at: 0.3 + j as f32 * 0.3,
+            x: 0.3 + 0.2 * j as f32,
+            y: -0.06,
+            motion,
+            pattern: Pattern::for_enemy(enemy, sector),
+            every: fire_interval(enemy, sector, 8),
+            delay: 0.6 + rng.unit() * 0.4,
+            elite: false,
+        });
+    }
+    Stage {
+        index: stage,
+        sector,
+        kind: Kind::Boss,
+        waves: vec![Wave { at: 0.6, spawns }],
+        length: 3.0,
+        boss_hp,
+        limit: 0.0,
+    }
+}
+
+/// The mirrored campaign: sectors run in reverse and every wave carries an
+/// extra elite. It reuses the normal-stage builder but flips the sector and
+/// asks for a denser, higher kind so the old routes still read as familiar.
+pub fn abyss_stage(index: u32, seed: u64) -> Stage {
+    // 0..8 in, 9 the mirrored Final Core.
+    if index >= 8 {
+        let sector = Sector::Core;
+        let mut stage = boss_stage(FINAL_STAGE, seed ^ 0xAB55_0000);
+        stage.sector = sector;
+        stage.kind = Kind::Final;
+        stage.index = FINAL_STAGE;
+        return stage;
+    }
+    let sector = Sector::ALL[(3 - (index % 4)) as usize];
+    let campaign_no = (index % 4 + 1) * BOSS_EVERY - 2; // a normal stage near a boss
+    let mut stage = normal_stage(campaign_no, seed ^ 0xAB55_0000);
+    stage.sector = sector;
+    stage.index = index + 1;
+    // Re-roll every wave's pattern and fire interval for the mirrored sector,
+    // and add one elite per wave so the abyss is a real step up.
+    let pool = templates(sector);
+    let mut rng = Rng::for_stage(seed ^ 0xAB55_1111, 500 + index);
+    for wave in &mut stage.waves {
+        for spawn in &mut wave.spawns {
+            spawn.pattern = Pattern::for_enemy(spawn.enemy, sector);
+            spawn.every = fire_interval(spawn.enemy, sector, 8);
+        }
+        let (enemy, _, motion) = pool[rng.below(pool.len() as u32) as usize];
+        wave.spawns.push(Spawn {
+            enemy,
+            at: 0.5,
+            x: 0.5,
+            y: -0.06,
+            motion,
+            pattern: Pattern::for_enemy(enemy, sector),
+            every: (fire_interval(enemy, sector, 8) * 0.72).max(0.3),
+            delay: 0.5,
+            elite: true,
+        });
+    }
+    stage
+}
+
 /// The stage for a campaign stage number, boss stages included.
 pub fn campaign_stage(stage: u32, seed: u64) -> Stage {
     match stage_kind(stage) {
@@ -746,6 +891,31 @@ pub fn roll_rarity(rng: &mut Rng, luck: f32, boss: bool) -> Rarity {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn the_daily_seed_is_fixed_per_day_and_differs_between_days() {
+        assert_eq!(daily_seed(2026, 12, 19), daily_seed(2026, 12, 19));
+        assert_ne!(daily_seed(2026, 12, 19), daily_seed(2026, 12, 20));
+        assert_ne!(daily_seed(2026, 12, 19), daily_seed(2026, 11, 19));
+        assert_ne!(daily_seed(2026, 12, 19), daily_seed(2027, 12, 19));
+    }
+
+    #[test]
+    fn boss_rush_and_abyss_are_playable_stages() {
+        for i in 0..4 {
+            let s = boss_rush_stage(i, 99);
+            assert!(s.boss_hp > 0.0, "rush stage {i} has a boss");
+            assert!(!s.waves.is_empty(), "rush stage {i} has a warm-up wave");
+        }
+        for i in 0..8 {
+            let s = abyss_stage(i, 99);
+            assert!(!s.waves.is_empty(), "abyss stage {i} has waves");
+            assert!(s.waves.iter().any(|w| w.spawns.iter().any(|p| p.elite)),
+                "abyss stage {i} carries an elite");
+        }
+        let final_s = abyss_stage(8, 99);
+        assert_eq!(final_s.kind, Kind::Final, "the abyss ends on a final core");
+    }
 
     #[test]
     fn the_campaign_has_thirty_three_stages_with_five_bosses() {

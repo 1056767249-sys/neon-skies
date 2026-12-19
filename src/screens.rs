@@ -11,7 +11,7 @@
 //! stay readable. Seven options, a title and a footer still have to fit on
 //! one screen, which is why the rows grow less than the text does.
 
-use crate::app::{App, Outcome, Screen, SettingsItem};
+use crate::app::{App, ChallengeItem, Outcome, Screen, SettingsItem};
 use crate::art;
 use crate::data::{self, Owned};
 use crate::game::{Battle, Phase, PLAYER_RADIUS};
@@ -82,6 +82,8 @@ pub fn draw(app: &App, view: &View, c: &Controls) {
         Screen::Upgrade => upgrade(app, view),
         Screen::Loot => loot(app, view),
         Screen::Result => result(app, view),
+        Screen::Challenge => challenge(app, view),
+        Screen::Codex => codex(app, view),
         Screen::Settings => settings(app, view, c),
     }
     // Lights from menus and the map, in one pass, then the flash on top.
@@ -262,17 +264,21 @@ fn hangar(app: &App, view: &View) {
     // The fighter on show.
     let ship = &data::SHIPS[app.hangar_ship.min(data::SHIPS.len() - 1)];
     let on_ship = app.cursor == 0;
-    art::panel(bx, 50.0, bw, 170.0, if on_ship { art::CYAN } else { art::EDGE }, 1.0);
-    art::ship_portrait(ship, bx + 82.0, 128.0, 2.4, app.time);
+    art::panel(bx, 50.0, bw, 182.0, if on_ship { art::CYAN } else { art::EDGE }, 1.0);
+    art::ship_portrait(ship, bx + 82.0, 124.0, 2.4, app.time);
     // A dot for each fighter, so the carousel's position reads at a glance.
+    // The spacing tightens as the roster grows so the row stays inside the
+    // portrait's column.
+    let step = (120.0 / (data::SHIPS.len().max(2) - 1) as f32).min(8.0);
+    let half = step * (data::SHIPS.len() as f32 - 1.0) / 2.0;
     for i in 0..data::SHIPS.len() {
-        let x = bx + 82.0 - (data::SHIPS.len() as f32 - 1.0) * 5.5 + i as f32 * 11.0;
+        let x = bx + 82.0 - half + i as f32 * step;
         let c = if i == app.hangar_ship { rgb(ship.color) } else { fade(rgb(art::EDGE), 0.9) };
-        gfx::circle(x, 206.0, if i == app.hangar_ship { 3.6 } else { 2.4 }, c);
+        gfx::circle(x, 223.0, if i == app.hangar_ship { 3.2 } else { 2.2 }, c);
     }
     let tx = bx + 164.0;
     let tw = bw - 164.0 - 16.0;
-    gfx::text(ship.name.get(app.lang), tx, 56.0, H2, rgb(ship.color), Align::Left);
+    gfx::text(ship.name.get(app.lang), tx, 52.0, H2, rgb(ship.color), Align::Left);
     let status = if app.save.ship == ship.id {
         FLYING
     } else if app.save.owns(ship.id) {
@@ -284,13 +290,13 @@ fn hangar(app: &App, view: &View) {
     };
     if !status.zh.is_empty() {
         let color = if app.save.ship == ship.id { art::GREEN } else { art::DIM };
-        gfx::text(status.get(app.lang), bx + bw - 16.0, 64.0, SMALL, rgb(color), Align::Right);
+        gfx::text(status.get(app.lang), bx + bw - 16.0, 58.0, SMALL, rgb(color), Align::Right);
     } else {
         let price = format!("{}  {}", tr(app, text::COST), ship.price);
         let color = if app.save.shards >= ship.price { art::CYAN } else { art::RED };
-        gfx::text(&price, bx + bw - 16.0, 64.0, SMALL, rgb(color), Align::Right);
+        gfx::text(&price, bx + bw - 16.0, 58.0, SMALL, rgb(color), Align::Right);
     }
-    gfx::text_wrapped(ship.blurb.get(app.lang), tx, 98.0, tw, SMALL, 30.0, rgb(art::DIM), Align::Left);
+    gfx::text_wrapped(ship.blurb.get(app.lang), tx, 90.0, tw, SMALL, 28.0, rgb(art::DIM), Align::Left);
     let stats = [
         (text::STAT_SPEED, ship.speed / 230.0, art::CYAN),
         (text::STAT_ARMOR, (ship.hull as f32 + ship.shield as f32) / 8.0, art::GREEN),
@@ -301,43 +307,44 @@ fn hangar(app: &App, view: &View) {
     for (i, (label, t, color)) in stats.iter().enumerate() {
         let col = (i % 2) as f32;
         let x = tx + col * (tw / 2.0);
-        let y = 152.0 + (i / 2) as f32 * 24.0;
+        let y = 148.0 + (i / 2) as f32 * 23.0;
         gfx::text(label.get(app.lang), x, y, TINY, rgb(art::DIM), Align::Left);
         art::bar(x + 78.0, y + 7.0, bar_w, 7.0, *t, *color, art::INK);
     }
     let ability = format!("{}  {}", tr(app, text::ABILITY), ship.trait_.name().get(app.lang));
-    gfx::text(&ability, tx, 190.0, SMALL, rgb(art::MAGENTA), Align::Left);
+    gfx::text(&ability, tx, 194.0, SMALL, rgb(art::MAGENTA), Align::Left);
 
     // The permanent talents, in two columns so all nine fit at this size.
-    let ty = 226.0;
-    art::panel(bx, ty, bw, 220.0, if !on_ship { art::MAGENTA } else { art::EDGE }, 1.0);
+    let ty = 238.0;
+    art::panel(bx, ty, bw, 206.0, if !on_ship { art::MAGENTA } else { art::EDGE }, 1.0);
     gfx::text(tr(app, text::TALENTS), bx + 14.0, ty + 2.0, H2, rgb(art::MAGENTA), Align::Left);
     let hint = if app.lang == Lang::Zh { TALENT_HINT.zh } else { TALENT_HINT.en };
-    gfx::text(hint, bx + bw - 14.0, ty + 14.0, TINY, fade(rgb(art::DIM), 0.9), Align::Right);
+    gfx::text(hint, bx + bw - 14.0, ty + 12.0, TINY, fade(rgb(art::DIM), 0.9), Align::Right);
     let col_w = (bw - 20.0) / 2.0;
     for (i, talent) in data::TALENTS.iter().enumerate() {
         let col = (i % 2) as f32;
         let row = (i / 2) as f32;
         let x = bx + 10.0 + col * col_w;
-        let y = ty + 46.0 + row * 33.0;
+        let y = ty + 42.0 + row * 32.0;
         let level = app.save.talent_level(talent.id);
         let sel = app.cursor == i + 1;
         if sel {
-            gfx::rrect(x, y - 4.0, col_w - 8.0, 31.0, 6.0, fade(rgb(art::MAGENTA), 0.22));
+            gfx::rrect(x, y - 3.0, col_w - 8.0, 30.0, 6.0, fade(rgb(art::MAGENTA), 0.22));
         }
         gfx::text(talent.name.get(app.lang), x + 8.0, y, SMALL, rgb(if sel { 0xFFFFFF } else { art::TEXT }), Align::Left);
-        let price_w = 62.0;
-        let pw = talent.max as f32 * 8.0 + (talent.max as f32 - 1.0) * 2.0;
-        art::pips(x + col_w - 24.0 - price_w - pw, y + 9.0, level as i32, talent.max as i32, art::MAGENTA, 8.0, 2.0);
-        match data::talent_cost(talent, level) {
+        let pw = talent.max as f32 * 6.0 + (talent.max as f32 - 1.0) * 1.5;
+        let price_w = match data::talent_cost(talent, level) {
             Some(cost) => {
+                let s = cost.to_string();
                 let color = if cost <= app.save.shards { art::CYAN } else { art::RED };
-                gfx::text(&cost.to_string(), x + col_w - 16.0, y, SMALL, rgb(color), Align::Right);
+                gfx::text(&s, x + col_w - 16.0, y, SMALL, rgb(color), Align::Right)
             }
-            None => {
-                gfx::text(tr(app, text::MAXED), x + col_w - 16.0, y, TINY, rgb(art::GREEN), Align::Right);
-            }
-        }
+            None => gfx::text(tr(app, text::MAXED), x + col_w - 16.0, y, TINY, rgb(art::GREEN), Align::Right),
+        };
+        // The pips sit just left of the price, using its measured width so
+        // long labels and four-digit costs never collide.
+        let pips_x = (x + col_w - 16.0 - price_w - 8.0 - pw).max(x + 8.0);
+        art::pips(pips_x, y + 11.0, level as i32, talent.max as i32, art::MAGENTA, 6.0, 1.5);
     }
 }
 
@@ -708,6 +715,91 @@ fn result(app: &App, view: &View) {
     }
     let bw2 = (view.w - 100.0).min(360.0);
     art::button(cx - bw2 / 2.0, 382.0, bw2, ROW, tr(app, text::NEXT), true, accent, BODY);
+}
+
+// ---- Challenges --------------------------------------------------------
+
+fn challenge(app: &App, view: &View) {
+    let cx = view.w / 2.0;
+    gfx::text_glow(tr(app, text::CHALLENGE), cx, 2.0, H1, rgb(0xFFFFFF), fade(rgb(art::YELLOW), 0.9), Align::Center);
+    gfx::text(tr(app, text::CHALLENGE_SUB), cx, 48.0, SMALL, rgb(art::DIM), Align::Center);
+    let (bx, bw) = (box_x(view), box_w(view));
+    let top = 84.0;
+    for (i, item) in ChallengeItem::ALL.iter().enumerate() {
+        let y = top + i as f32 * ROW;
+        let focused = app.cursor == i;
+        let accent = match item {
+            ChallengeItem::BossRush => art::MAGENTA,
+            ChallengeItem::Daily => art::CYAN,
+            ChallengeItem::Abyss => art::RED,
+            ChallengeItem::Ascension => art::YELLOW,
+            ChallengeItem::Codex => art::VIOLET,
+            ChallengeItem::Back => art::DIM,
+        };
+        let mut label = item.label(app.lang).to_string();
+        if *item == ChallengeItem::Ascension {
+            label = format!("{}  {} {}", label, tr(app, text::TIER), app.save.ascension);
+        }
+        art::button(bx, y, bw, ROW - 4.0, &label, focused, accent, BODY);
+        if focused && *item == ChallengeItem::Ascension {
+            gfx::text(tr(app, text::ASCENSION_HINT), cx, top + 6.0 * (ROW - 4.0) + 6.0, TINY, rgb(art::DIM), Align::Center);
+        }
+    }
+    // Records along the foot of the panel.
+    let y = view.h - 60.0;
+    let rush = format!("{} {}", tr(app, text::BEST_RUSH), app.save.best_rush);
+    let daily = format!("{} {}", tr(app, text::BEST_DAILY), app.save.best_daily);
+    gfx::text(&rush, cx - 8.0, y, TINY, rgb(art::MAGENTA), Align::Right);
+    gfx::text(&daily, cx + 8.0, y, TINY, rgb(art::CYAN), Align::Left);
+}
+
+// ---- Codex -------------------------------------------------------------
+
+fn codex(app: &App, view: &View) {
+    let cx = view.w / 2.0;
+    let found = app.save.codex_count();
+    let sub = format!("{}  {}/32", tr(app, text::CODEX_SUB), found);
+    gfx::text_glow(tr(app, text::CODEX), cx, 2.0, H1, rgb(0xFFFFFF), fade(rgb(art::VIOLET), 0.9), Align::Center);
+    gfx::text(&sub, cx, 46.0, SMALL, rgb(art::CYAN), Align::Center);
+    let (bx, bw) = (box_x(view), box_w(view));
+    art::panel(bx, 78.0, bw, 356.0, art::VIOLET, 1.0);
+
+    // Three pages: enemies, then fighters in two halves (32 bits, 16 each).
+    let page = app.cursor.min(2);
+    let (title, base) = match page {
+        0 => (text::CODEX_ENEMIES, 0u32),
+        1 => (text::CODEX_SHIPS, 16u32),
+        _ => (text::CODEX_SHIPS, 24u32),
+    };
+    gfx::text(tr(app, title), bx + 12.0, 90.0, H2, rgb(art::YELLOW), Align::Left);
+    let count = if page == 0 { 16 } else { 8 };
+    let mut shown = 0usize;
+    for i in 0..count {
+        let idx = base + i as u32;
+        if !app.save.discovered(idx) {
+            continue;
+        }
+        let name = if page == 0 {
+            if let Some(e) = levels::Enemy::ALL.get(idx as usize) {
+                e.name().get(app.lang)
+            } else {
+                continue;
+            }
+        } else if let Some(s) = data::SHIPS.get(idx as usize) {
+            s.name.get(app.lang)
+        } else {
+            continue;
+        };
+        let col = shown % 2;
+        let row = shown / 2;
+        let x = bx + 14.0 + col as f32 * (bw - 28.0) / 2.0;
+        let y = 138.0 + row as f32 * 34.0;
+        gfx::text(name, x, y, SMALL, rgb(art::TEXT), Align::Left);
+        shown += 1;
+    }
+    if shown == 0 {
+        gfx::text(tr(app, text::CODEX_UNKNOWN), cx, 200.0, BODY, rgb(art::DIM), Align::Center);
+    }
 }
 
 // ---- Settings ----------------------------------------------------------
