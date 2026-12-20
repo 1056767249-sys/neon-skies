@@ -36,8 +36,20 @@ module of the same kind upgrades the one already fitted instead of replacing
 it. Fit every piece of a **synergy set** across different slots and its bonus
 wakes up: more damage, more hull and shield, extra escorts or critical chance.
 Shards buy permanent talents in the hangar, and they unlock the other
-thirteen fighters: three are yours from the start, the rest come from sector
-bosses or a shard price.
+thirteen of the sixteen fighters: three are yours from the start, the rest
+come from sector bosses or a shard price. Each airframe borrows a real
+stealth-fighter layout — forward canards, canted twin tails, faceted diamond
+wings, flying wings or tailless lambda wings — with intakes, nozzles, canopy
+frames, panel lines and wing-tip lights.
+
+## The Imperial fleet
+
+Enemies are drawn as Imperial silhouettes in neon: TIE fighters, interceptors,
+strikers, defenders, bombers, advanced and twin-ball craft, pocket drones,
+wedge destroyers, AT-AT and scout walkers, gun emplacements, battle stations
+and a Lambda shuttle. The five bosses are a super Star Destroyer, twin battle
+moons, a ring station, a walker fortress and a battle moon with a superlaser
+dish.
 
 ## After the core falls
 

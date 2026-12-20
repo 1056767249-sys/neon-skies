@@ -1155,6 +1155,61 @@ impl App {
     pub fn pose(&mut self, scene: &str) {
         self.save.seen_intro = true;
         match scene {
+            // A numbered hangar pose, for checking one fighter at a time.
+            s if s.starts_with("hangar-") => {
+                let idx: usize = s["hangar-".len()..].parse().unwrap_or(0);
+                self.save.shards = 1280;
+                self.save.ships = data::SHIPS.iter().map(|s| s.id.to_string()).collect();
+                self.hangar_ship = idx.min(data::SHIPS.len() - 1);
+                self.go(Screen::Hangar);
+            }
+            // A numbered boss pose: 1-4 are the sector bosses, 5 the final.
+            s if s.starts_with("boss-") => {
+                let n: u32 = s["boss-".len()..].parse().unwrap_or(1);
+                let stage = if n >= 5 { levels::FINAL_STAGE } else { n * 8 };
+                self.start_run(Mode::Campaign, stage);
+                self.stock_modules();
+                self.simulate(18.0);
+            }
+            // Every enemy kind at once, for checking the silhouettes.
+            "gallery" => {
+                self.start_run(Mode::Campaign, 1);
+                if let Some(b) = self.battle.as_mut() {
+                    b.enemies.clear();
+                    b.shots.clear();
+                    b.boss = None;
+                    for (i, kind) in levels::Enemy::ALL.iter().enumerate() {
+                        let col = (i % 4) as f32;
+                        let row = (i / 4) as f32;
+                        let x = 52.0 + col * 86.0;
+                        let y = 84.0 + row * 102.0;
+                        b.enemies.push(crate::game::EnemyUnit {
+                            kind: *kind,
+                            x,
+                            y,
+                            vx: 0.0,
+                            vy: 0.0,
+                            hp: 10.0,
+                            max_hp: 10.0,
+                            radius: kind.radius(),
+                            motion: levels::Motion::Hold,
+                            pattern: levels::Pattern::Aimed,
+                            every: 999.0,
+                            fire: 999.0,
+                            home: (x, y),
+                            age: 0.0,
+                            spin: 0.5 + i as f32 * 0.4,
+                            flash: 0.0,
+                            shots: 0,
+                            shielded: false,
+                            elite: i % 4 == 3,
+                        });
+                    }
+                    b.player.x = 180.0;
+                    b.player.y = 448.0;
+                }
+                self.screen = Screen::Battle;
+            }
             "cutscene" => {
                 self.save.seen_intro = false;
                 self.screen = Screen::Cutscene;

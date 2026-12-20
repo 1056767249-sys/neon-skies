@@ -18,8 +18,15 @@ a tense arcade run on a handheld or on a desktop.
   twice the old enemy count, with four extra enemy types and gold-ringed
   elites that pay three times as much.
 - **16 fighters**: 3 to start with, the rest unlocked by clearing sectors or
-  bought with shards. Each has its own gun and trait; the second batch adds
-  six new silhouettes and combinations.
+  bought with shards. Each flies its own stealth-airframe silhouette — forward
+  canards, canted twin tails, faceted diamond wings, flying wings, tailless
+  lambda wings — with its own gun and trait.
+- **Imperial fleet**: every enemy is an Imperial silhouette in neon — TIE
+  variants (fighter, interceptor, striker, defender, bomber, advanced, twin
+  and drone), wedge destroyers, AT-AT and scout walkers, gun emplacements,
+  battle stations and a Lambda shuttle. The five bosses are a super Star
+  Destroyer, twin battle moons, a ring station, a walker fortress and a
+  battle moon with a superlaser dish.
 - **Run growth**: 14 upgrades offered three at a time after each stage, and
   16 weapon modules in 4 slots with four rarities and up to five levels.
   Four cross-slot **synergies** wake up when their full set is fitted, adding
