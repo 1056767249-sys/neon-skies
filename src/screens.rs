@@ -228,21 +228,35 @@ fn cutscene(app: &App, view: &View) {
 
 fn title(app: &App, view: &View) {
     let cx = view.w / 2.0;
-    art::logo(cx, 34.0, 46.0, app.time, tr(app, text::TITLE_SUB));
     let items = app.title_items();
     let n = items.len() as f32;
-    let (bw, bh, gap) = ((view.w - 60.0).min(480.0), ROW, 8.0);
+
+    // Three fixed bands: the logo at the top, the button hint pinned to the
+    // bottom edge and the shard/best readout just above it. Whatever sits
+    // between them is shared out among the menu rows, so six options fit at
+    // 640x480 without the readout landing on the hint or the last button.
+    let logo_size = (view.h * 0.09).clamp(34.0, 46.0);
+    let logo_y = (view.h * 0.05).max(12.0);
+    let logo_bottom = logo_y + logo_size * 1.62;
+    let hint_y = view.h - 32.0;
+    let footer_y = hint_y - 8.0 - SMALL;
+    let band_top = logo_bottom + 14.0;
+    let band_bottom = footer_y - 10.0;
+    let gap = 6.0;
+    let bh = ((band_bottom - band_top - (n - 1.0).max(0.0) * gap) / n).clamp(36.0, ROW);
     let total = n * bh + (n - 1.0).max(0.0) * gap;
-    let top = 128.0_f32.max((view.h - total) / 2.0 + 22.0);
+    let top = band_top + ((band_bottom - band_top) - total).max(0.0) / 2.0;
+
+    art::logo(cx, logo_y, logo_size, app.time, tr(app, text::TITLE_SUB));
+    let bw = (view.w - 60.0).min(480.0);
     for (i, item) in items.iter().enumerate() {
         let y = top + i as f32 * (bh + gap);
         art::button(cx - bw / 2.0, y, bw, bh, item.label(app.lang), app.cursor == i, item.accent(), BODY);
     }
-    let y = (top + total + 18.0).min(view.h - 46.0);
     let shards = format!("{}  {}", tr(app, text::SHARDS), app.save.shards);
-    gfx::text(&shards, cx - 10.0, y, SMALL, rgb(art::CYAN), Align::Right);
+    gfx::text(&shards, cx - 10.0, footer_y, SMALL, rgb(art::CYAN), Align::Right);
     let best = format!("{}  {}", tr(app, text::BEST), app.save.best_score);
-    gfx::text(&best, cx + 10.0, y, SMALL, rgb(art::YELLOW), Align::Left);
+    gfx::text(&best, cx + 10.0, footer_y, SMALL, rgb(art::YELLOW), Align::Left);
     // Which build this is, in the corner: the one thing a player can read
     // back when a fix seems not to have arrived.
     gfx::text(&format!("v{}", version()), view.w - 8.0, view.h - 18.0, TINY, rgb(art::DIM), Align::Right);
@@ -741,9 +755,10 @@ fn challenge(app: &App, view: &View) {
             label = format!("{}  {} {}", label, tr(app, text::TIER), app.save.ascension);
         }
         art::button(bx, y, bw, ROW - 4.0, &label, focused, accent, BODY);
-        if focused && *item == ChallengeItem::Ascension {
-            gfx::text(tr(app, text::ASCENSION_HINT), cx, top + 6.0 * (ROW - 4.0) + 6.0, TINY, rgb(art::DIM), Align::Center);
-        }
+    }
+    // Under the list, clear of the last button and the records line.
+    if app.cursor == 3 {
+        gfx::text(tr(app, text::ASCENSION_HINT), cx, top + 6.0 * ROW + 4.0, TINY, rgb(art::DIM), Align::Center);
     }
     // Records along the foot of the panel.
     let y = view.h - 60.0;

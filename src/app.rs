@@ -1215,13 +1215,17 @@ impl App {
                 self.screen = Screen::Cutscene;
                 self.cut = 5.0;
             }
-            "title" => {
+            "title" | "title-full" => {
                 // A save with a checkpoint behind it, so the menu shows the
                 // continue entry a returning player gets.
                 self.save.checkpoint = 1;
                 self.save.cleared = 8;
                 self.save.shards = 640;
                 self.save.best_score = 18_450;
+                // The full menu: the longest one, with the challenge entry.
+                if scene == "title-full" {
+                    self.save.core_broken = true;
+                }
                 self.go(Screen::Title);
             }
             "hangar" => {
@@ -1239,12 +1243,16 @@ impl App {
                 self.go(Screen::Map);
             }
             "settings" => self.go(Screen::Settings),
-            "challenge" => {
+            "challenge" | "challenge-asc" => {
                 self.save.core_broken = true;
                 self.save.best_rush = 24_600;
                 self.save.best_daily = 12_300;
                 self.save.ascension = 3;
                 self.go(Screen::Challenge);
+                // The ascension row is the one that draws a hint under the list.
+                if scene == "challenge-asc" {
+                    self.cursor = 3;
+                }
             }
             "codex" => {
                 self.discover_all();
