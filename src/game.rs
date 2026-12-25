@@ -565,6 +565,10 @@ pub struct Battle {
     pub run: Run,
     pub stage: Stage,
     pub stats: Stats,
+    /// The playfield's logical width, taken from the screen when the stage
+    /// begins. Rules use it for movement, spawns and bounds; tests default
+    /// to the 360-unit reference width.
+    pub field_w: f32,
     pub player: Player,
     pub enemies: Vec<EnemyUnit>,
     pub shots: Vec<Shot>,
@@ -605,6 +609,7 @@ impl Battle {
     /// Starts a stage carrying the player's hull, shield and bombs over
     /// from the stage before, when there was one.
     pub fn with_vitals(run: Run, stage: Stage, carry: Option<Vitals>) -> Battle {
+        let field_w = crate::gfx::field_w();
         let stats = run.stats();
         let rng = Rng::for_stage(run.seed, stage.index.max(1));
         let mut queue = Vec::new();
@@ -615,6 +620,22 @@ impl Battle {
                 queue.push((wave.at + spawn.at, *spawn));
             }
         }
+        // A full-screen field gives the player more room to dodge, so add a
+        // modest share of extra spawns on wide screens to keep the pressure
+        // close to the narrow handheld's without doubling the draw cost.
+        let density = if crate::gfx::quality() == crate::gfx::LOW {
+            1.0
+        } else {
+            (field_w / FIELD_W).clamp(1.0, 1.15)
+        };
+        if density > 1.02 {
+            let base = queue.clone();
+            let extra = ((density - 1.0) * base.len() as f32) as usize;
+            for (i, (at, mut spawn)) in base.iter().enumerate().take(extra) {
+                spawn.x = (spawn.x + 0.21).rem_euclid(1.0);
+                queue.push((at + 0.28 + (i % 3) as f32 * 0.09, spawn));
+            }
+        }
         queue.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let limit = stage.limit;
         let is_boss = matches!(stage.kind, Kind::Boss | Kind::Final);
@@ -622,8 +643,9 @@ impl Battle {
             run,
             stage,
             stats,
+            field_w,
             player: Player {
-                x: FIELD_W / 2.0,
+                x: field_w / 2.0,
                 y: FIELD_H - 60.0,
                 hull: 0,
                 shield: 0,
@@ -774,8 +796,17 @@ impl Battle {
     }
 
     fn spawn_due(&mut self) {
+        // On a crowded full-screen field, hold spawns back rather than letting
+        // hundreds of enemies and their bullets pile up on the handheld. The
+        // queue is preserved, so nothing is lost; it drains as the screen
+        // clears.
+        let max_enemies = match crate::gfx::quality() {
+            crate::gfx::LOW => 32,
+            crate::gfx::MEDIUM => 56,
+            _ => 80,
+        };
         while let Some((at, spawn)) = self.queue.first().copied() {
-            if at > self.stage_time {
+            if at > self.stage_time || self.enemies.len() >= max_enemies {
                 break;
             }
             self.queue.remove(0);
@@ -792,7 +823,7 @@ impl Battle {
         let hp = levels::enemy_hp(self.stage.index.max(1), spawn.enemy)
             * if spawn.elite { 2.8 } else { 1.0 }
             * self.run.hull_scale();
-        let x = spawn.x.clamp(0.0, 1.0) * FIELD_W;
+        let x = spawn.x.clamp(0.0, 1.0) * self.field_w;
         let y = spawn.y * FIELD_H;
         self.enemies.push(EnemyUnit {
             kind: spawn.enemy,
@@ -830,7 +861,7 @@ impl Battle {
                     Sector::Core => crate::text::Text::new("网络执政官", "Net Archon"),
                 }
             },
-            x: FIELD_W / 2.0,
+            x: self.field_w / 2.0,
             y: -60.0,
             hp: self.stage.boss_hp * self.run.hull_scale(),
             max_hp: self.stage.boss_hp * self.run.hull_scale(),
@@ -858,7 +889,7 @@ impl Battle {
             let p = &mut self.player;
             p.boost = (p.boost - dt).max(0.0);
             let speed = stats.speed * if p.boost > 0.0 { 1.35 } else { 1.0 };
-            p.x = (p.x + input.0 * speed * dt).clamp(10.0, FIELD_W - 10.0);
+            p.x = (p.x + input.0 * speed * dt).clamp(10.0, self.field_w - 10.0);
             p.y = (p.y + input.1 * speed * dt).clamp(24.0, FIELD_H - 16.0);
             p.invuln = (p.invuln - dt).max(0.0);
             p.since_hit += dt;
@@ -1202,7 +1233,7 @@ impl Battle {
                 }
             }
             // An enemy that leaves the field is gone, not counted as a kill.
-            if e.y > FIELD_H + 40.0 || e.x < -60.0 || e.x > FIELD_W + 60.0 {
+            if e.y > FIELD_H + 40.0 || e.x < -60.0 || e.x > self.field_w + 60.0 {
                 died.push((i, false));
             }
         }
@@ -1326,8 +1357,12 @@ impl Battle {
                 }
                 return;
             }
-            // The boss drifts side to side above the field.
-            boss.x = FIELD_W / 2.0 + (boss.age * 0.7).sin() * (FIELD_W * 0.28);
+            // The boss drifts side to side, clear of the corner HUD clusters
+            // on a full-screen field.
+            let left = (self.field_w * 0.30).min(195.0);
+            let right = self.field_w - (self.field_w * 0.37).min(230.0);
+            boss.x = (self.field_w / 2.0 + (boss.age * 0.7).sin() * (self.field_w * 0.22))
+                .clamp(left, right.max(left));
             boss.y = 96.0 + (boss.age * 1.1).sin() * 14.0;
             // A phase ends at each third of the health bar.
             let thirds = (boss.hp / boss.max_hp * 3.0).ceil().max(0.0) as u32;
@@ -1433,7 +1468,7 @@ impl Battle {
         }
         let mut gone = Vec::new();
         for (i, s) in self.shots.iter_mut().enumerate() {
-            if s.life <= 0.0 || s.y < -20.0 || s.y > FIELD_H + 20.0 || s.x < -20.0 || s.x > FIELD_W + 20.0 {
+            if s.life <= 0.0 || s.y < -20.0 || s.y > FIELD_H + 20.0 || s.x < -20.0 || s.x > self.field_w + 20.0 {
                 gone.push(i);
                 continue;
             }
@@ -1591,7 +1626,7 @@ impl Battle {
             }
         }
         self.bullets.retain(|b| {
-            b.life > 0.0 && b.x > -30.0 && b.x < FIELD_W + 30.0 && b.y > -30.0 && b.y < FIELD_H + 30.0
+            b.life > 0.0 && b.x > -30.0 && b.x < self.field_w + 30.0 && b.y > -30.0 && b.y < FIELD_H + 30.0
         });
         if grazed {
             self.events.push(Event::Graze);

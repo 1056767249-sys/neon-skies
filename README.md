@@ -39,9 +39,10 @@ a tense arcade run on a handheld or on a desktop.
 - **Codex**: a 32-page discovery log of enemies and fighters, filled as you
   play and completed when the Core falls.
 - **Presentation**: an opening cutscene, a title menu, the hangar, the sector
-  map, a battle HUD, and the upgrade, loot, result, challenge, codex and
-  settings screens, in Simplified Chinese and English. A baked nebula layer
-  and plated hull detail add depth to the sky without costing handhelds.
+  map, a full-screen battle with an icon-only HUD, and the upgrade, loot,
+  result, challenge, codex and settings screens, in Simplified Chinese and
+  English. Against a black void, slow neon ribbons, rotating radar arcs and
+  drifting data streaks animate behind the fight without extra blend passes.
 - **Art and sound**: everything is drawn and synthesized at runtime, so the
   package carries no image or audio files. Every gun, bullet pattern, kill and
   hit has its own sound, over four music tracks.
@@ -150,9 +151,9 @@ one machine's own paths. It is not committed.
 
 The layout reads the window's size every frame: the logical height is always
 480 and the width follows the window, so a 640×480 handheld, a 1024×768 one
-and any desktop window all see the same game. The battle HUD sits beside the
-playfield when there is room and folds onto it when there is not. Checked at
-1280×960, 1024×768, 640×480 and 360×480.
+and any desktop window all see the same game. The battle fills the whole
+screen, with compact icon clusters in the top corners. Checked at 1280×960,
+1024×768 and 640×480.
 
 ## License
 

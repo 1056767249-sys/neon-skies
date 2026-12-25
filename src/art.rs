@@ -10,7 +10,7 @@ use raylib_sys::Color;
 
 // ---- Palette -----------------------------------------------------------
 
-pub const BG: u32 = 0x07040F;
+pub const BG: u32 = 0x02020A;
 pub const INK: u32 = 0x0C0A1A;
 pub const PANEL: u32 = 0x14102A;
 pub const EDGE: u32 = 0x3A2E6E;
@@ -33,6 +33,15 @@ pub fn rarity_color(r: Rarity) -> Color {
 /// How many stars the sky holds at full detail. This is also the frame's
 /// cost: one small light each, so it stays well under a hundred.
 const STAR_COUNT: usize = 48;
+
+/// A repeatable 0..1 value for background details, so nothing flickers.
+fn backdrop_hash(n: u32) -> f32 {
+    let mut x = n.wrapping_mul(0x9E37_79B1);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 13;
+    (x & 0xFF_FFFF) as f32 / 16_777_216.0
+}
 
 /// A star that drifts down the field at its own pace.
 #[derive(Clone, Copy)]
@@ -91,69 +100,106 @@ impl Backdrop {
         self.time += dt;
     }
 
-    /// Draws the backdrop across the whole screen, then the field's grid.
+    /// Draws a black void with slow neon light animation, then the drifting
+    /// grid. Everything except the one soft glow uses ordinary strokes, so
+    /// the backdrop adds no blend passes to the frame.
     pub fn draw(&self, view: &gfx::View, sector: Sector, flash: f32) {
-        let (top, bottom) = sector.sky();
         let accent = sector.accent();
         let quality = gfx::quality();
-        gfx::grad_v(0.0, 0.0, view.w, view.h, rgb(top), rgb(bottom));
-        // A baked cloud layer gives the empty sky depth without a fan of
-        // triangles: one tinted quad, breathing slowly in the sector's hue.
-        // It drifts with the same scroll as the stars, but only a little, so
-        // it reads as far-distance haze rather than a foreground effect.
-        let breath = 0.72 + 0.16 * (self.time * 0.12).sin();
-        let drift = (self.scroll * 0.05) % 40.0;
-        let cloud = mix(rgb(accent), rgb(sector.sky().1), 0.45);
-        gfx::nebula(-30.0, -40.0 + drift, view.w + 60.0, view.h + 80.0, fade(cloud, breath));
-        // A soft band of the sector's colour behind the playfield. The sky is
-        // what the game looks like, so it stays at every budget: one light is
-        // one quad in the frame's single additive pass.
-        gfx::light(view.fx + gfx::FIELD_W / 2.0, view.h * 0.42, 260.0, fade(rgb(accent), 0.10 + flash * 0.06));
-        // The sky is a slow drift of small lights, not a screen of flicker:
-        // each star falls at its own pace and brightens on a long, shallow
-        // cycle. A slow device shows fewer of them, never none.
+        let t = self.time;
+        let cx = view.w / 2.0;
+        let cy = view.h * 0.45;
+
+        // Deep black, with the faintest sector-coloured glow at the foot so
+        // the horizon still reads without washing out the black.
+        gfx::rect(0.0, 0.0, view.w, view.h, rgb(0x02020A));
+        gfx::grad_v(0.0, view.h * 0.62, view.w, view.h * 0.38, fade(rgb(0x02020A), 0.0), fade(rgb(accent), 0.07));
+        // One soft sector light, collected into the frame's single additive
+        // pass; it blooms on black without a coloured sky behind it.
+        gfx::light(cx, view.h * 0.42, 260.0, fade(rgb(accent), 0.12 + flash * 0.06));
+
+        // Slow neon energy ribbons: three sine waves drifting and undulating
+        // in the sector's hue, cyan and magenta. Few segments keep it cheap.
+        let segs = match quality {
+            gfx::HIGH => 10,
+            gfx::MEDIUM => 8,
+            _ => 5,
+        };
+        let ribbons = if quality == gfx::LOW { 2 } else { 3 };
+        let colors = [accent, CYAN, MAGENTA];
+        for i in 0..ribbons {
+            let base_y = view.h * (0.22 + i as f32 * 0.27);
+            let phase = t * (0.24 + i as f32 * 0.07) + self.scroll * 0.006;
+            let amp = 14.0 + i as f32 * 5.0;
+            let col = fade(rgb(colors[i]), 0.22 + 0.06 * (t * 0.5 + i as f32).sin());
+            let dx = view.w / segs as f32;
+            let mut px = 0.0;
+            let mut py = base_y + (phase * 1.3).sin() * amp;
+            for k in 1..=segs {
+                let x = k as f32 * dx;
+                let y = base_y + (x / view.w * std::f32::consts::TAU * 1.5 + phase).sin() * amp;
+                gfx::line(px, py, x, y, 1.6, col);
+                px = x;
+                py = y;
+            }
+        }
+
+        // Slow counter-rotating radar arcs: a geometric neon motif behind the
+        // fight, thin and low-alpha so bullets always read in front of it.
+        let radius = view.w.min(view.h) * 0.36;
+        let spin = (t * 8.0).rem_euclid(360.0);
+        let arc = fade(rgb(accent), 0.26);
+        let arc2 = fade(rgb(CYAN), 0.20);
+        gfx::ring(cx, cy, radius, radius + 1.8, spin, spin + 58.0, arc);
+        gfx::ring(cx, cy, radius, radius + 1.8, spin + 180.0, spin + 238.0, arc);
+        gfx::ring(cx, cy, radius * 0.68, radius * 0.68 + 1.5, 360.0 - spin * 0.7, 420.0 - spin * 0.7, arc2);
+        gfx::ring(cx, cy, radius * 0.68, radius * 0.68 + 1.5, 180.0 - spin * 0.7, 240.0 - spin * 0.7, arc2);
+
+        // A slow drift of small neon lights, with a shallow twinkle.
         let stars = match quality {
             gfx::HIGH | gfx::MEDIUM => self.stars.len(),
             _ => 30,
         };
-        let t = self.time;
         for s in self.stars.iter().take(stars) {
-            // A couple of pixels a second in a menu, a dozen in battle: the
-            // field behind the fight, not a warp tunnel through it.
             let y = (s.y + self.scroll * 0.16 * s.speed / view.h).fract() * view.h;
-            // A little sideways sway, so the field is not a fixed raster.
             let sway = (t * 0.22 + s.phase * 6.0).sin() * 1.8;
             let x = (s.x * view.w + sway).rem_euclid(view.w);
-            // Never off: a slight shimmer, about a fifth of its brightness.
-            let twinkle = 0.82 + 0.18 * (t * s.blink * std::f32::consts::TAU + s.phase * std::f32::consts::TAU).sin();
+            let twinkle = 0.78 + 0.22 * (t * s.blink * std::f32::consts::TAU + s.phase * std::f32::consts::TAU).sin();
             gfx::circle(x, y, s.size, fade(rgb(s.tint), twinkle));
         }
-        // The field itself: a darker strip with a neon grid.
-        let fx = view.fx;
-        gfx::rect(fx, 0.0, gfx::FIELD_W, view.h, fade(rgb(INK), 0.55));
-        let grid = fade(rgb(accent), 0.10);
-        // The grid is a couple of dozen lines; a slower device spaces them
-        // wider rather than doing without.
+
+        // A handful of slow vertical data streaks, like distant neon traffic.
+        if quality != gfx::LOW {
+            for i in 0..6u32 {
+                let h = backdrop_hash(i * 13 + 5);
+                let x = (0.04 + h * 0.92) * view.w;
+                let y = (h + self.scroll * 0.0009 * (0.6 + backdrop_hash(i + 31))).fract() * (view.h + 30.0) - 15.0;
+                let len = 8.0 + backdrop_hash(i * 7 + 3) * 12.0;
+                let col = if i % 2 == 0 { accent } else { CYAN };
+                gfx::line(x, y, x, y + len, 1.4, fade(rgb(col), 0.35));
+            }
+        }
+
+        // The drifting neon grid, subtle over the black void.
+        let grid = fade(rgb(accent), 0.09 + 0.02 * (t * 0.6).sin());
         let step = match quality {
-            gfx::HIGH => 40.0,
-            gfx::MEDIUM => 60.0,
-            _ => 80.0,
+            gfx::HIGH => 56.0,
+            gfx::MEDIUM => 72.0,
+            _ => 96.0,
         };
-        // The grid keeps the same slow pace as the sky, so the background
-        // reads as one drifting scene rather than a strobe behind the fight.
         let off = (self.scroll * 2.0).rem_euclid(step);
         let mut y = -step + off;
         while y < view.h {
-            gfx::line(fx, y, fx + gfx::FIELD_W, y, 1.0, grid);
+            gfx::line(0.0, y, view.w, y, 1.0, grid);
             y += step;
         }
-        let mut x = fx;
-        while x <= fx + gfx::FIELD_W {
+        let mut x = 0.0;
+        while x <= view.w {
             gfx::line(x, 0.0, x, view.h, 1.0, grid);
             x += step;
         }
-        gfx::line(fx, 0.0, fx, view.h, 2.0, fade(rgb(accent), 0.6));
-        gfx::line(fx + gfx::FIELD_W, 0.0, fx + gfx::FIELD_W, view.h, 2.0, fade(rgb(accent), 0.6));
+        gfx::line(0.0, 0.0, 0.0, view.h, 2.0, fade(rgb(accent), 0.5));
+        gfx::line(view.w, 0.0, view.w, view.h, 2.0, fade(rgb(accent), 0.5));
     }
 }
 
@@ -1287,6 +1333,90 @@ pub fn pattern_icon(pattern: Pattern, x: f32, y: f32, color: u32) {
         Pattern::Orb => {
             gfx::circle(x, y, 5.0, c);
             gfx::ring(x, y, 7.5, 8.5, 0.0, 360.0, fade(c, 0.6));
+        }
+    }
+}
+
+/// The icon that stands for a HUD readout instead of a text label.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HudIcon {
+    Hull,
+    Shield,
+    Bomb,
+    Score,
+    Combo,
+    Shard,
+    Stage,
+    Timer,
+}
+
+fn icon_poly(pts: &[(f32, f32)], x: f32, y: f32, r: f32) -> Vec<(f32, f32)> {
+    pts.iter().map(|&(dx, dy)| (x + dx * r, y + dy * r)).collect()
+}
+
+/// Draws one compact neon HUD icon centred on `(x, y)`, sized `s` units.
+pub fn hud_icon(icon: HudIcon, x: f32, y: f32, s: f32, color: u32) {
+    let c = rgb(color);
+    let r = s * 0.5;
+    let line = |pts: &[(f32, f32)], w: f32, col| {
+        let p = icon_poly(pts, x, y, r);
+        gfx::poly_line(&p, w, col);
+    };
+    match icon {
+        HudIcon::Hull => {
+            // A tiny stealth-airframe silhouette: the ship's own health.
+            let p = icon_poly(&[(0.0, -1.0), (0.72, 0.2), (0.9, 0.82), (0.25, 0.55), (0.0, 0.9), (-0.25, 0.55), (-0.9, 0.82), (-0.72, 0.2)], x, y, r);
+            gfx::poly_fill(&p, fade(c, 0.28));
+            gfx::poly_line(&p, 1.5, c);
+            gfx::line(x, y - r * 0.65, x, y + r * 0.55, 1.0, fade(c, 0.75));
+        }
+        HudIcon::Shield => {
+            let p = icon_poly(&[(0.0, -1.0), (0.82, -0.62), (0.68, 0.35), (0.0, 1.0), (-0.68, 0.35), (-0.82, -0.62)], x, y, r);
+            gfx::poly_fill(&p, fade(c, 0.22));
+            gfx::poly_line(&p, 1.5, c);
+            gfx::circle(x, y - r * 0.08, r * 0.18, fade(c, 0.85));
+        }
+        HudIcon::Bomb => {
+            gfx::circle(x, y + r * 0.14, r * 0.62, fade(c, 0.25));
+            gfx::ring(x, y + r * 0.14, r * 0.56, r * 0.68, 0.0, 360.0, c);
+            gfx::line(x, y - r * 0.48, x + r * 0.35, y - r * 0.92, 1.4, c);
+            gfx::circle(x + r * 0.42, y - r * 0.96, r * 0.18, fade(rgb(0xFFFFFF), 0.9));
+        }
+        HudIcon::Score => {
+            let mut star = Vec::with_capacity(10);
+            for i in 0..10 {
+                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                let rad = if i % 2 == 0 { r } else { r * 0.45 };
+                star.push((x + a.cos() * rad, y + a.sin() * rad));
+            }
+            gfx::poly_fill(&star, fade(c, 0.3));
+            gfx::poly_line(&star, 1.4, c);
+        }
+        HudIcon::Combo => {
+            let p = icon_poly(&[(0.18, -1.0), (-0.62, 0.08), (-0.05, 0.08), (-0.28, 1.0), (0.66, -0.16), (0.06, -0.16)], x, y, r);
+            gfx::poly_fill(&p, fade(c, 0.45));
+            gfx::poly_line(&p, 1.3, c);
+        }
+        HudIcon::Shard => {
+            let p = icon_poly(&[(0.0, -1.0), (0.72, 0.0), (0.0, 1.0), (-0.72, 0.0)], x, y, r);
+            gfx::poly_fill(&p, fade(c, 0.3));
+            gfx::poly_line(&p, 1.5, c);
+            gfx::line(x, y - r * 0.85, x, y + r * 0.85, 1.0, fade(c, 0.7));
+            gfx::line(x - r * 0.6, y, x + r * 0.6, y, 1.0, fade(c, 0.45));
+        }
+        HudIcon::Stage => {
+            gfx::ring(x, y, r * 0.72, r * 0.86, 0.0, 360.0, c);
+            gfx::ring(x, y, r * 0.24, r * 0.34, 0.0, 360.0, fade(c, 0.8));
+            gfx::line(x - r, y, x - r * 0.45, y, 1.3, c);
+            gfx::line(x + r * 0.45, y, x + r, y, 1.3, c);
+            gfx::line(x, y - r, x, y - r * 0.45, 1.3, c);
+            gfx::line(x, y + r * 0.45, x, y + r, 1.3, c);
+        }
+        HudIcon::Timer => {
+            gfx::ring(x, y, r * 0.7, r * 0.84, 0.0, 360.0, c);
+            gfx::line(x, y, x, y - r * 0.52, 1.6, c);
+            gfx::line(x, y, x + r * 0.42, y + r * 0.2, 1.6, c);
+            line(&[(-0.34, -0.98), (0.34, -0.98)], 1.5, c);
         }
     }
 }

@@ -3,8 +3,8 @@
 //! upgrade and loot screens, the result and the settings.
 //!
 //! Everything is laid out in logical units: 480 tall, and as wide as the
-//! window's shape allows. The battle's HUD sits in the margins beside the
-//! playfield when there is room, and folds onto the field when there is not.
+//! window's shape allows. The battle fills the whole canvas, with a compact
+//! icon-only HUD overlaid in the top corners.
 //!
 //! The type is deliberately large: on a 640x480 or a 1024x600 handheld the
 //! canvas is the same height, so a bigger design is the only way the words
@@ -433,12 +433,7 @@ fn map(app: &App, view: &View) {
 fn battle(app: &App, view: &View) {
     let Some(b) = &app.battle else { return };
     field(app, view, b);
-    if view.fx >= 84.0 {
-        hud_left(app, view, b);
-        hud_right(app, view, b);
-    } else {
-        hud_compact(app, view, b);
-    }
+    hud(app, view, b);
     banners(app, view, b);
     if app.paused {
         pause(app, view);
@@ -492,101 +487,88 @@ fn field(app: &App, view: &View, b: &Battle) {
     gfx::unclip();
 }
 
-fn hud_left(app: &App, view: &View, b: &Battle) {
-    let x = 12.0;
-    let w = (view.fx - 24.0).max(40.0);
+/// The icon-only HUD laid over the full-screen battle: two small corner
+/// clusters and a row of module icons, with no text labels or side margins.
+fn hud(app: &App, view: &View, b: &Battle) {
     let p = &b.player;
-    let ship = b.run.ship;
-    gfx::text(ship.name.get(app.lang), x, 10.0, H2, rgb(ship.color), Align::Left);
+    let icon = 18.0;
+    let lx = 12.0;
 
-    gfx::text(tr(app, text::HULL), x, 58.0, TINY, rgb(art::DIM), Align::Left);
-    art::pips(x, 84.0, p.hull, b.stats.max_hull, art::GREEN, 14.0, 3.0);
-    gfx::text(tr(app, text::SHIELD), x, 110.0, TINY, rgb(art::DIM), Align::Left);
-    art::pips(x, 136.0, p.shield, b.stats.max_shield, art::CYAN, 14.0, 3.0);
-    gfx::text(tr(app, text::BOMB), x, 162.0, TINY, rgb(art::DIM), Align::Left);
-    art::pips(x, 188.0, p.bombs, b.stats.max_bombs, art::ORANGE, 14.0, 3.0);
+    // Vitals, left: one icon and one row of pips per attribute.
+    art::panel(4.0, 4.0, 130.0, 96.0, art::EDGE, 1.0);
+    art::hud_icon(art::HudIcon::Hull, lx + 9.0, 20.0, icon, art::GREEN);
+    art::pips(lx + 26.0, 14.0, p.hull, b.stats.max_hull, art::GREEN, 10.0, 2.0);
+    art::hud_icon(art::HudIcon::Shield, lx + 9.0, 46.0, icon, art::CYAN);
+    art::pips(lx + 26.0, 40.0, p.shield, b.stats.max_shield, art::CYAN, 10.0, 2.0);
+    art::hud_icon(art::HudIcon::Bomb, lx + 9.0, 72.0, icon, art::ORANGE);
+    art::pips(lx + 26.0, 66.0, p.bombs, b.stats.max_bombs, art::ORANGE, 10.0, 2.0);
     if p.bombs < b.stats.max_bombs {
-        art::bar(x, 210.0, w.min(150.0), 6.0, p.bomb_charge, art::YELLOW, art::INK);
+        art::bar(lx + 26.0, 84.0, 98.0, 4.0, p.bomb_charge, art::YELLOW, art::INK);
     }
 
-    // The four module slots.
+    // Four module slots, purely as rarity-tinted icons with level pips.
     for (i, m) in b.run.modules.iter().enumerate() {
-        let slot = data::Slot::ALL[i];
-        let sy = 236.0 + i as f32 * 52.0;
+        let sx = 10.0 + i as f32 * 30.0;
+        let sy = 106.0;
         let color = m.map_or(art::EDGE, |m| m.rarity.color());
-        art::slot_icon(slot, x + 9.0, sy + 12.0, color);
-        let label = m.map_or(tr(app, NONE), |m| m.module().name.get(app.lang));
-        gfx::text(label, x + 26.0, sy, SMALL, rgb(if m.is_some() { art::TEXT } else { art::EDGE }), Align::Left);
+        gfx::rrect(sx, sy, 26.0, 26.0, 4.0, fade(rgb(art::PANEL), 0.85));
+        gfx::rrect_lines(sx, sy, 26.0, 26.0, 4.0, 1.2, fade(rgb(color), 0.9));
+        art::slot_icon(data::Slot::ALL[i], sx + 13.0, sy + 13.0, color);
         if let Some(m) = m {
-            art::pips(x + 26.0, sy + 28.0, m.level as i32, m.rarity.levels() as i32, m.rarity.color(), 8.0, 2.0);
+            art::pips(sx + 2.0, sy + 28.0, m.level as i32, m.rarity.levels() as i32, color, 5.0, 1.5);
         }
     }
-}
 
-fn hud_right(app: &App, view: &View, b: &Battle) {
-    let x = view.fx + gfx::FIELD_W + 12.0;
-    let w = (view.w - x - 12.0).max(40.0);
+    // Readouts, right: icon + value, stacked only for what is active.
     let accent = b.stage.sector.accent();
-    let title = if b.run.endless {
-        format!("{} {}", tr(app, text::ENDLESS_WAVE), b.run.wave)
+    let stage_text = if b.run.endless {
+        format!("W{}", b.run.wave)
     } else if b.stage.kind == Kind::Rift {
         tr(app, text::RIFT).to_string()
     } else if b.stage.kind == Kind::Final {
         tr(app, text::FINAL_BOSS).to_string()
     } else {
         let within = (b.run.stage.saturating_sub(1)) % levels::SECTOR_LEN + 1;
-        format!("{} {}-{}", tr(app, text::SECTOR), b.stage.sector.number(), within)
+        format!("{}-{}", b.stage.sector.number(), within)
     };
-    gfx::text(&title, x, 10.0, H2, rgb(accent), Align::Left);
-    gfx::text(b.stage.sector.name().get(app.lang), x, 52.0, SMALL, rgb(art::DIM), Align::Left);
-
-    gfx::text(tr(app, text::SCORE), x, 88.0, TINY, rgb(art::DIM), Align::Left);
-    gfx::text(&b.run.score.to_string(), x, 108.0, H1, rgb(art::TEXT), Align::Left);
-
+    let mut rows: Vec<(art::HudIcon, u32, String, u32, Option<(f32, u32)>)> = vec![
+        (art::HudIcon::Score, art::YELLOW, b.run.score.to_string(), art::TEXT, None),
+        (art::HudIcon::Shard, art::CYAN, b.run.shards.to_string(), art::CYAN, None),
+        (art::HudIcon::Stage, accent, stage_text, accent, None),
+    ];
     if b.combo > 1 {
-        gfx::text(tr(app, text::COMBO), x, 164.0, TINY, rgb(art::DIM), Align::Left);
-        gfx::text(&format!("x{}", b.combo), x, 182.0, H2, rgb(art::YELLOW), Align::Left);
         let hold = 3.0 * b.stats.combo_hold;
-        art::bar(x, 214.0, w.min(150.0), 6.0, b.combo_timer / hold, art::YELLOW, art::INK);
+        rows.insert(2, (art::HudIcon::Combo, art::ORANGE, format!("x{}", b.combo), art::YELLOW, Some((b.combo_timer / hold, art::YELLOW))));
     }
-
-    gfx::text(tr(app, text::SHARDS), x, 232.0, TINY, rgb(art::DIM), Align::Left);
-    gfx::text(&b.run.shards.to_string(), x, 250.0, H2, rgb(art::CYAN), Align::Left);
-
     if b.limit > 0.0 {
-        gfx::text(tr(app, text::RIFT_TIMER), x, 296.0, TINY, rgb(art::DIM), Align::Left);
         let color = if b.limit < 10.0 { art::RED } else { art::VIOLET };
-        gfx::text(&format!("{:.1}", b.limit), x, 316.0, H1, rgb(color), Align::Left);
+        rows.push((art::HudIcon::Timer, color, format!("{:.1}", b.limit), color, None));
     }
-}
-
-/// The HUD when the window is too narrow for side panels.
-fn hud_compact(app: &App, view: &View, b: &Battle) {
-    let x = view.fx + 8.0;
-    let p = &b.player;
-    art::pips(x, 8.0, p.hull, b.stats.max_hull, art::GREEN, 12.0, 3.0);
-    art::pips(x, 28.0, p.shield, b.stats.max_shield, art::CYAN, 12.0, 3.0);
-    art::pips(x, 48.0, p.bombs, b.stats.max_bombs, art::ORANGE, 12.0, 3.0);
-    let right = view.fx + gfx::FIELD_W - 8.0;
-    gfx::text(&b.run.score.to_string(), right, 8.0, SMALL, rgb(art::TEXT), Align::Right);
-    if b.combo > 1 {
-        gfx::text(&format!("x{}", b.combo), right, 38.0, SMALL, rgb(art::YELLOW), Align::Right);
+    let rx = view.w - 8.0;
+    let rh = 32.0;
+    art::panel(rx - 168.0, 4.0, 168.0, 12.0 + rows.len() as f32 * rh, art::EDGE, 1.0);
+    for (i, (ic, col, val, vcol, bar)) in rows.iter().enumerate() {
+        let cy = 20.0 + i as f32 * rh;
+        art::hud_icon(*ic, rx - 154.0, cy, icon, *col);
+        gfx::text(val, rx - 14.0, cy - 12.0, SMALL, rgb(*vcol), Align::Right);
+        if let Some((t, bc)) = bar {
+            art::bar(rx - 140.0, cy + 11.0, 126.0, 4.0, *t, *bc, art::INK);
+        }
     }
-    let _ = app;
 }
 
 fn banners(app: &App, view: &View, b: &Battle) {
-    let cx = view.fx + gfx::FIELD_W / 2.0;
+    let cx = view.w / 2.0;
     match b.phase {
         Phase::Ready => {
-            gfx::text_glow(tr(app, text::GET_READY), cx, 180.0, 44.0, rgb(0xFFFFFF), fade(rgb(art::CYAN), 0.9), Align::Center);
+            gfx::text_glow(tr(app, text::GET_READY), cx, 210.0, 44.0, rgb(0xFFFFFF), fade(rgb(art::CYAN), 0.9), Align::Center);
         }
         Phase::Fight if b.stage_time < 0.8 => {
-            gfx::text_glow(tr(app, text::GO), cx, 178.0, 52.0, rgb(0xFFFFFF), fade(rgb(art::YELLOW), 0.9), Align::Center);
+            gfx::text_glow(tr(app, text::GO), cx, 208.0, 52.0, rgb(0xFFFFFF), fade(rgb(art::YELLOW), 0.9), Align::Center);
         }
         Phase::Clear => {
             let s = if matches!(b.stage.kind, Kind::Boss | Kind::Final) { tr(app, text::BOSS_DOWN) } else { tr(app, text::STAGE_CLEAR) };
-            gfx::text_glow(s, cx, 180.0, 40.0, rgb(0xFFFFFF), fade(rgb(art::GREEN), 0.9), Align::Center);
+            gfx::text_glow(s, cx, 210.0, 40.0, rgb(0xFFFFFF), fade(rgb(art::GREEN), 0.9), Align::Center);
         }
         _ => {}
     }
@@ -596,17 +578,18 @@ fn banners(app: &App, view: &View, b: &Battle) {
             gfx::text_glow(
                 tr(app, text::WARNING),
                 cx,
-                150.0,
+                208.0,
                 26.0,
                 fade(rgb(art::RED), a),
                 fade(rgb(0x000000), 0.85),
                 Align::Center,
             );
         }
-        let x = view.fx + 16.0;
-        let w = gfx::FIELD_W - 32.0;
-        gfx::text(boss.name.get(app.lang), x, 4.0, TINY, rgb(art::TEXT), Align::Left);
-        art::bar(x, 30.0, w, 10.0, boss.hp / boss.max_hp, b.stage.sector.accent(), art::INK);
+        // Centred between the two HUD clusters so the bar never crosses them.
+        let w = (view.w - 384.0).clamp(120.0, 260.0);
+        let x = cx - w / 2.0;
+        gfx::text(boss.name.get(app.lang), cx, 142.0, TINY, rgb(art::TEXT), Align::Center);
+        art::bar(x, 166.0, w, 10.0, boss.hp / boss.max_hp, b.stage.sector.accent(), art::INK);
     }
 }
 

@@ -1153,6 +1153,9 @@ impl App {
     /// Puts the game into a named scene with a plausible amount of play
     /// behind it, so a screenshot shows what a player would really see.
     pub fn pose(&mut self, scene: &str) {
+        // Capture and bench pose before the first frame, so sync the field
+        // width the battle rules will use for this window.
+        gfx::sync_field();
         self.save.seen_intro = true;
         match scene {
             // A numbered hangar pose, for checking one fighter at a time.
@@ -1169,7 +1172,9 @@ impl App {
                 let stage = if n >= 5 { levels::FINAL_STAGE } else { n * 8 };
                 self.start_run(Mode::Campaign, stage);
                 self.stock_modules();
-                self.simulate(18.0);
+                // Stop while the boss is still on screen, so the bar and the
+                // flagship itself can be checked in the capture.
+                self.simulate(9.0);
             }
             // Every enemy kind at once, for checking the silhouettes.
             "gallery" => {

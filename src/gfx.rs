@@ -15,10 +15,23 @@ use std::path::PathBuf;
 
 /// The logical height every layout is computed against.
 pub const H: f32 = 480.0;
-/// The playfield's logical size: a fixed vertical strip, so a run plays the
-/// same on every screen.
+/// The reference playfield width, used as a minimum and for Store art. The
+/// battle itself now fills the whole logical canvas.
 pub const FIELD_W: f32 = 360.0;
 pub const FIELD_H: f32 = 480.0;
+/// The narrowest logical canvas we allow before letterboxing.
+const MIN_W: f32 = 300.0;
+
+thread_local! {
+    /// The logical width the battle is using this frame. Rules read it when
+    /// a stage starts, so tests without a display keep the 360-unit default.
+    static FIELD: std::cell::Cell<f32> = const { std::cell::Cell::new(FIELD_W) };
+}
+
+/// The playfield's logical width for the current frame.
+pub fn field_w() -> f32 {
+    FIELD.with(|f| f.get())
+}
 
 /// Source Han Sans CN Bold, subset to GB2312 and Latin (SIL Open Font License).
 static FONT: &[u8] = include_bytes!("../assets/fonts/SourceHanSansCN-Bold-subset.otf");
@@ -69,8 +82,9 @@ pub fn approach(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
 
 // ---- The view ----------------------------------------------------------
 
-/// The logical canvas this frame: `w` units wide, always `H` tall, with the
-/// playfield centred in it.
+/// The logical canvas this frame: `w` units wide, always `H` tall. The battle
+/// fills the whole canvas, so `fx` and `fy` are kept for callers that still
+/// use them as the playfield's origin and are zero.
 #[derive(Clone, Copy)]
 pub struct View {
     pub w: f32,
@@ -166,15 +180,29 @@ fn surface() -> (f32, f32, f32) {
 /// Computes this frame's view and rebuilds text atlases that gained characters.
 pub fn begin_frame() -> View {
     let (sw, sh, dpi) = surface();
-    // The logical height is 480; the width follows the window, but never
-    // drops below the playfield, so a narrow window letterboxes instead.
-    let zoom = (sh / H).min(sw / FIELD_W).max(0.05);
+    // The logical height is 480 and the width follows the window's shape, so
+    // the battle uses the whole screen on the R36S, the R36MAX2 and desktop.
+    // Only an unusually narrow window letterboxes, below MIN_W units.
+    let zoom = (sh / H).min(sw / MIN_W).max(0.05);
     let w = sw / zoom;
-    let view = View { w, h: H, zoom, px: zoom * dpi, fx: (w - FIELD_W) / 2.0, fy: 0.0 };
+    let view = View { w, h: H, zoom, px: zoom * dpi, fx: 0.0, fy: 0.0 };
+    FIELD.with(|f| f.set(w));
     BOUNDS.with(|b| b.set((0.0, 0.0, w, H)));
     LIGHTS.with(|l| l.borrow_mut().clear());
     FONTS.with(|f| f.borrow_mut().frame(view.px));
     view
+}
+
+/// Sets the logical field width before a scene is posed, ahead of the first
+/// frame. Capture and bench both pose before they enter the frame loop.
+pub fn sync_field() {
+    let (sw, sh, _) = surface();
+    // Headless unit tests have no window, so keep the reference width.
+    if sw <= 0.0 || sh <= 0.0 {
+        return;
+    }
+    let zoom = (sh / H).min(sw / MIN_W).max(0.05);
+    FIELD.with(|f| f.set((sw / zoom).max(FIELD_W)));
 }
 
 pub fn camera(view: View, shake: (f32, f32)) -> Camera2D {
@@ -188,14 +216,14 @@ pub fn camera(view: View, shake: (f32, f32)) -> Camera2D {
 
 /// Restricts drawing to the playfield. The scissor is in window pixels and
 /// does not follow the camera, so the field stays put while its contents
-/// shake, and nothing leaks into the margins where the HUD lives.
+/// shake, and nothing spills into the letterbox margins.
 pub fn clip_field(view: &View) {
     unsafe {
         ffi::BeginScissorMode(
             (view.fx * view.zoom) as i32,
             (view.fy * view.zoom) as i32,
-            (FIELD_W * view.zoom) as i32,
-            (FIELD_H * view.zoom) as i32,
+            (view.w * view.zoom) as i32,
+            (view.h * view.zoom) as i32,
         );
     }
 }
