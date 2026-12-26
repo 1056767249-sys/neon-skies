@@ -76,3 +76,5 @@ drawn and synthesized at runtime, so the package carries no image or audio
 files; the only bundled asset is a subset of Source Han Sans CN Bold, under
 the SIL Open Font License. Source and a full asset record are in the
 repository.
+
+© 2026 Prof. Yuan · MIT licensed. Free to play and open to community contributions.

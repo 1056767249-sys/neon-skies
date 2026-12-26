@@ -222,6 +222,20 @@ fn cutscene(app: &App, view: &View) {
         }
     }
     gfx::text(tr(app, text::SKIP), view.w - 16.0, view.h - 30.0, TINY, fade(rgb(art::DIM), 0.85), Align::Right);
+    gfx::text(
+        tr(app, text::CREDIT),
+        10.0,
+        view.h - 24.0,
+        credit_size(view),
+        fade(rgb(art::DIM), 0.75),
+        Align::Left,
+    );
+}
+
+/// The attribution line is long, so it scales with the screen width to stay
+/// inside the frame on every handheld and desktop window.
+fn credit_size(view: &View) -> f32 {
+    (view.w / 40.0).clamp(12.0, 18.0)
 }
 
 // ---- Title -------------------------------------------------------------
@@ -247,6 +261,7 @@ fn title(app: &App, view: &View) {
     let total = n * bh + (n - 1.0).max(0.0) * gap;
     let top = band_top + ((band_bottom - band_top) - total).max(0.0) / 2.0;
 
+    gfx::text(tr(app, text::CREDIT), cx, 2.0, credit_size(view), rgb(art::DIM), Align::Center);
     art::logo(cx, logo_y, logo_size, app.time, tr(app, text::TITLE_SUB));
     let bw = (view.w - 60.0).min(480.0);
     for (i, item) in items.iter().enumerate() {

@@ -208,6 +208,11 @@ pub const HINT_MENU: Text = Text::new("A 确认 · B 返回", "A confirm · B ba
 pub const HINT_PAUSE: Text = Text::new("Start 暂停", "Start pauses");
 pub const SAVE_FAILED: Text = Text::new("存档写入失败", "Could not write the save");
 pub const LOADING: Text = Text::new("载入中", "Loading");
+/// Attribution shown on the title screen and the opening cutscene.
+pub const CREDIT: Text = Text::new(
+    "© 2026 圆教授 · 代码采用 MIT 许可，欢迎社区自由游玩与贡献。",
+    "© 2026 Prof. Yuan · MIT licensed. Free to play and open to community contributions.",
+);
 
 #[cfg(test)]
 mod tests {
@@ -225,6 +230,7 @@ mod tests {
             RETREAT, SHARDS_EARNED, BEST, NEW_BEST, NEXT, TO_HANGAR, ENDLESS_WAVE, ENDLESS_LOCKED, HINT_MOVE,
             HINT_MENU, HINT_PAUSE, SAVE_FAILED, LOADING, CHALLENGE_SUB, ASCENSION_HINT, TIER, BEST_RUSH,
             BEST_DAILY, ABYSS_DONE, DAILY_TODAY, CODEX_SUB, CODEX_ENEMIES, CODEX_SHIPS, CODEX_UNKNOWN, SYNERGY_ON,
+            CREDIT,
         ];
         for t in all {
             assert!(!t.zh.is_empty() && !t.en.is_empty());

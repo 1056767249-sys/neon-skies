@@ -157,5 +157,7 @@ screen, with compact icon clusters in the top corners. Checked at 1280×960,
 
 ## License
 
+© 2026 圆教授 · 代码采用 MIT 许可，欢迎社区自由游玩与贡献。
+
 MIT, see [LICENSE](LICENSE). Third-party assets and copied code are recorded
 in [ASSETS.md](ASSETS.md).
